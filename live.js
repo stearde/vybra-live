@@ -6,7 +6,8 @@
   const get = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const put = (k, v) => { try { localStorage.setItem(k, v); } catch { } };
   const add = (tag, parent, props) => Object.assign(parent.appendChild(document.createElement(tag)), props);
-  const app = { link: null, wall: '', syphon: '', look: 'plate', blackout: false, learning: false }; // what the app reports
+  let lk = null; // the Link session's last report: {beat, bpm, peers, at}
+  const app = { link: null, wall: '', syphon: '', blackout: false, learning: false }; // what the app reports
 
   /* ---- LIVE panel, under Vybra's readout: what is on air at a glance. Its buttons are clickable and MIDI-learnable */
   add('style', document.head, { textContent: `
@@ -18,18 +19,38 @@
     #live .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     #live .keys button { height: 32px; border-radius: 9px; font-size: 12px; letter-spacing: 0; }
     #live .keys button.on { background: var(--chrome); color: #000; }
-    #live .keys #lvBlack { grid-column: span 2; }
-    #live .keys #lvBlack.on { background: #ff3b30; color: #fff; box-shadow: none; }
+    #live .keys #lvLearn { grid-column: span 2; }
+    #viewSeg { display: none; } /* the scene decides the look: no plate/poster switch */
+    #lvBlack { flex: 1; height: 48px; border-radius: 999px; font-weight: 600; font-size: 15px; }
+    #lvBlack.on { background: #ff3b30; color: #fff; box-shadow: none; }
+    #lvDeck .lbl button { height: 26px; padding: 0 12px; border-radius: 8px; font-size: 11px; }
+    #lvDeck .lbl button.on { background: #fff; color: #000; }
+    #lvPads { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    #lvPads button { height: 60px; padding: 7px 8px; border-radius: 11px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
+      color: #fff; font-size: 12px; text-shadow: 0 1px 2px #000; box-shadow: inset 0 0 0 1px #ffffff1f, 0 2px 4px #0000008c; }
+    #lvPads i { font-style: normal; font-size: 11px; opacity: .75; }
+    #lvPads button.on { box-shadow: 0 0 0 2px var(--c-bg), 0 0 0 4px #fff; }
+    #lvPads button.arm { animation: lvArm .25s steps(1) infinite; }
+    @keyframes lvArm { 50% { box-shadow: 0 0 0 2px var(--c-bg), 0 0 0 4px #ffffff40; } }
+    #lvDeck.storing #lvPads button { outline: 2px dashed #ffffffb0; outline-offset: 2px; }
+    #lvDeck .maps button { height: 40px; }
+    .logo { background: linear-gradient(180deg, #f7f8f9 0%, #e3e5e8 38%, #c5c8cc 70%, #b3b7bc 100%); } /* the app icon's light chrome: the camel reads on it */
+    .logo svg { width: 30px; height: auto; }
     .lv-target { outline: 2px solid #ff3b30 !important; outline-offset: 3px; }
     .lv-learn :is(input[type=range], input[type=checkbox], button, .chk) { cursor: crosshair; }` });
+  // the app's own name and camel in the header; the engine underneath is still Vybra
+  document.querySelector('.logo').innerHTML = window.appLogo;
+  document.querySelector('h1').firstChild.textContent = 'Last Straw ';
   const panel = add('div', document.querySelector('.readout'), { id: 'live' });
   const row = label => add('b', add('span', panel, { textContent: label }), { textContent: '—' });
   const rIn = row('INPUT'), rLink = row('LINK'), rOut = row('OUTPUT'), rMidi = row('MIDI');
   const keys = add('div', panel, { className: 'keys' });
   const key = (id, text, title, cmd) => add('button', keys, { id, textContent: text, title, onclick: () => L.send('cmd', cmd) });
   const kWall = key('lvWall', 'Wall', 'Wall output (⌘E)', 'wall'), kSy = key('lvSyphon', 'Syphon', 'Syphon output for Resolume, MadMapper…', 'syphon');
-  const kLook = key('lvLook', 'Poster look', 'Outputs in the poster style instead of the plate', 'look'), kLearn = key('lvLearn', 'MIDI learn', 'Click a control, then move a knob (⌘L)', 'learn');
+  const kLearn = key('lvLearn', 'MIDI learn', 'Click a control, then move a knob (⌘L)', 'learn');
+  // blackout is the button that must never be hunted for: it takes the main action's place, bottom right
   const kBlack = key('lvBlack', 'Blackout', 'Fade the outputs to black and back (⌘B)', 'blackout');
+  document.querySelector('footer .bar').append(kBlack);
   const show = (el, text, cls = '') => { if (el.textContent !== text) el.textContent = text; if (el.className !== cls) el.className = cls; };
   const on = (el, v) => el.classList.toggle('on', !!v);
 
@@ -62,70 +83,64 @@
 
   /* ---- outputs: the LED wall (a window on the external display) and Syphon (Resolume, MadMapper…).
      The plate is drawn once per frame at the wall's size (1920×1080 for Syphon alone) and goes to both */
-  let wall = null, look = 'plate', inRec = false;
+  let wall = null;
   const sy = { on: false, clients: false, inflight: 0, sent: 0 };
   // a wall window that has no size yet (just opened) doesn't count: 0/0 would make the plate's proportions NaN
   const outSize = () => wall?.c.width && wall.c.height ? [wall.c.width, wall.c.height] : sy.on ? [1920, 1080] : null;
-  const plateLook = ds => ({ st: [S.plate, S.grain], soft: 0, noise: .06, zoom: 1, flow: 0, smear: 0, relief: .3, ds });
-  // while on air, Vybra's Plate/Poster switch and its Style sliders choose the outputs' look; the page itself stays on the plate
+  // the screen is always the plate, drawn the way the outputs show it (the scene's colour and style); Vybra's poster view never opens
   const baseView = setView;
-  const syncSeg = () => { if (outSize()) for (const b of $('viewSeg').children) b.classList.toggle('on', b.dataset.v === look); };
-  setView = v => {
-    if (!outSize()) return baseView(v);
-    if (!inRec && v !== look) L.send('cmd', v);
-    baseView('plate'); syncSeg();
-  };
+  setView = () => baseView('plate');
   function openWall() {
     const w = window.open('', 'vybra-wall');
     if (!w) return;
     const d = w.document, c = d.createElement('canvas');
-    d.title = 'Vybra Wall';
+    d.title = 'Last Straw Wall';
     d.body.style.cssText = 'margin:0;background:#000;overflow:hidden;cursor:none';
     c.style.cssText = 'display:block;width:100vw;height:100vh';
     d.body.append(c);
     const fit = () => { const W = Math.round(w.innerWidth * w.devicePixelRatio), H = Math.round(w.innerHeight * w.devicePixelRatio); if (W !== c.width || H !== c.height) { c.width = W; c.height = H; dirty = true; } };
     w.addEventListener('resize', fit); fit();
     wall = { w, c, cx: c.getContext('2d', { alpha: false }) };
-    baseView('plate'); syncSeg();
   }
   L.on('out', () => (wall && !wall.w.closed) || openWall()); // closing is done by the app; tick() notices
-  L.on('look', v => { look = v; dirty = true; syncSeg(); });
   L.on('syphon', d => { sy.on = d.on; sy.clients = d.clients; if (!d.on) sy.inflight = 0; dirty = true; });
   L.on('syphon-ack', () => { sy.inflight = Math.max(0, sy.inflight - 1); });
 
   // Syphon readback. Copying pixels out of WebGL costs ~4 ms per 8 MB whatever the method (pixel buffers, fences, VideoFrame were
   // all measured), so the GPU first scales the plate to at most ~1080p's pixel count; Resolume/MadMapper scale it back to the wall.
-  // Then into one of two pixel buffers, each fenced; the newest one whose fence has passed is sent, so the page never waits on the GPU
+  // Then into one of three pixel buffers, each fenced (three: a heavy look can take more than a frame to land); the newest one whose fence has passed is sent, so the page never waits on the GPU
   // and Syphon always gets the freshest frame. At most two frames in flight to the app (the send copies the pixels): no queue, no lag
-  const MAXPX = 1920 * 1080, pbo = [], fence = [null, null], age = [0, 0];
+  const MAXPX = 1920 * 1080, SLOTS = 3, pbo = [], fence = Array(SLOTS).fill(null), age = Array(SLOTS).fill(0);
   let pw = 0, ph = 0, px = null, fbo = null, rb = null, count = 0;
   const drop = i => { gl.deleteSync(fence[i]); fence[i] = null; };
   function readOut(W, H) {
     const k = Math.min(1, Math.sqrt(MAXPX / (W * H))), w = Math.floor(W * k), h = Math.floor(H * k);
     if (w !== pw || h !== ph) {
-      for (let i = 0; i < 2; i++) { pbo[i] ||= gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo[i]); gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ); if (fence[i]) drop(i); }
+      for (let i = 0; i < SLOTS; i++) { pbo[i] ||= gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo[i]); gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ); if (fence[i]) drop(i); }
       rb ||= gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rb); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
       fbo ||= gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
       px = new Uint8Array(w * h * 4); pw = w; ph = h;
     }
-    const now = performance.now();
-    if (sy.inflight < 2 && now - sy.sent > 15.5) { // 60 fps is what VJ software runs at: more would only cost the page time
-      let best = -1;
-      for (let i = 0; i < 2; i++) if (fence[i] && gl.getSyncParameter(fence[i], gl.SYNC_STATUS) === gl.SIGNALED && (best < 0 || age[i] > age[best])) best = i;
-      if (best >= 0) {
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo[best]); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px);
-        for (let i = 0; i < 2; i++) if (fence[i] && age[i] <= age[best]) drop(i); // this frame and anything older are done
-        sy.inflight++; sy.sent = now; L.frame(px, w, h);
-      }
-    }
     // this frame goes into a free buffer, or replaces the oldest one still waiting
-    const a = !fence[0] ? 0 : !fence[1] ? 1 : age[0] < age[1] ? 0 : 1;
+    let a = fence.indexOf(null);
+    if (a < 0) a = age.indexOf(Math.min(...age));
     if (fence[a]) drop(a);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
     gl.blitFramebuffer(0, 0, W, H, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo[a]);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0); fence[a] = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); age[a] = ++count; gl.flush();
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); // Vybra's own readPixels write to client memory
+  }
+  // sending runs every refresh, not only when a picture is drawn: a copy that lands between two drawings goes out at once
+  function syphonSend() {
+    const now = performance.now();
+    if (!pw || sy.inflight >= 2 || now - sy.sent <= 15.5) return; // 60 fps is what VJ software runs at: more would only cost the page time
+    let best = -1;
+    for (let i = 0; i < SLOTS; i++) if (fence[i] && gl.getSyncParameter(fence[i], gl.SYNC_STATUS) === gl.SIGNALED && (best < 0 || age[i] > age[best])) best = i;
+    if (best < 0) return;
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo[best]); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    for (let i = 0; i < SLOTS; i++) if (fence[i] && age[i] <= age[best]) drop(i); // this frame and anything older are done
+    sy.inflight++; sy.sent = now; L.frame(px, pw, ph);
   }
 
   // blackout: a black layer over the plate, faded in and out over half a second; it reaches the wall, Syphon and the control screen
@@ -139,25 +154,26 @@
   L.on('blackout', v => { fadeTo = v ? 1 : 0; });
   L.on('saved', t => window.say(t, /^Not/.test(t))); // Vybra's own message line
 
-  // recording while on air: Vybra's Record button films the outputs' picture (at most 1080p), not a poster that no longer moves
+  // Vybra's Record button films the outputs' picture (at most 1080p), not a poster that no longer moves
   function outToPv() {
-    const [W, H] = outSize(), s = Math.min(1, 1920 / W, 1080 / H), w = Math.round(W * s) & ~1, h = Math.round(H * s) & ~1;
+    const [W, H] = outSize() || [cv.width, cv.width], s = Math.min(1, 1920 / W, 1080 / H), w = Math.round(W * s) & ~1, h = Math.round(H * s) & ~1;
     if (pv.width !== w || pv.height !== h) { pv.width = w; pv.height = h; }
     pv.getContext('2d').drawImage(glc, 0, 0, w, h);
   }
   const baseCompose = composePoster;
-  composePoster = (c, k, ds) => c === pv && outSize() ? outToPv() : baseCompose(c, k, ds);
-  const baseRec = startRecording;
-  startRecording = () => { inRec = true; try { baseRec(); } finally { inRec = false; } };
+  composePoster = (c, k, ds) => c === pv ? outToPv() : baseCompose(c, k, ds);
 
-  const baseRender = renderPlate;
+  let drawnAt = 0;
   renderPlate = () => {
-    const o = outSize();
-    if (!o) return baseRender();
-    // the plate takes the output's proportions, so it fills it edge to edge; a round plate fits its height
-    const [W, H] = o, ds = W > 1400 ? 2048 : 1024;
+    // on air, at most 60 pictures a second: LED walls and VJ software run at 60, and on a 120 Hz Mac screen drawing every
+    // refresh would double the GPU's work and leave the Syphon copy no room. Off air the screen gets its full rate
+    const now = performance.now();
+    if (outSize() && now - drawnAt < 12) return;
+    drawnAt = now;
+    // the plate takes the output's proportions, so it fills it edge to edge; a round plate fits its height. Off air: a square
+    const [W, H] = outSize() || [cv.width, cv.width], ds = W > 1400 ? 2048 : 1024;
     setAspect(W / H);
-    drawGPU(W, H, H, look === 'poster' ? posterLook(ds) : plateLook(ds));
+    drawGPU(W, H, H, posterLook(ds));
     if (fade > .001) blackLayer();
     if (sy.on && sy.clients) readOut(W, H);
     if (wall) wall.cx.drawImage(glc, 0, 0);
@@ -167,11 +183,74 @@
     cx2.drawImage(glc, (s - W * k) / 2, (s - H * k) / 2, W * k, H * k);
   };
 
+
+  /* ---- the deck: what a DJ touches during a set. Scenes on top, then colour and the few faders that matter live;
+     the rest of Vybra's controls stay below, folded. Moved, not copied: Vybra's own handlers and MIDI learn keep working */
+  const sc = (map, soft, noise, zoom, flow, smear, cx, shape = 'square', mat = 'sabbia') =>
+    ({ name: map === 'originale' ? MAT[mat].name : MAPS[map].name, shape, mat, plate: MAT[mat].plate, grain: MAT[mat].grain, map, cx, soft, noise, zoom, flow, smear });
+  const SLIDERS = ['cx', 'soft', 'noise', 'zoom', 'flow', 'smear'];
+  let scenes = [sc('originale', 0, 6, 100, 0, 0, 45), sc('fuoco', 70, 40, 180, 60, 0, 45), sc('elettrico', 85, 35, 160, 70, 10, 60), sc('notte', 75, 40, 170, 50, 0, 40, 'circle'),
+    sc('ambra', 95, 30, 130, 85, 0, 55, 'circle'), sc('static', 60, 45, 220, 30, 70, 70), sc('oranje', 80, 40, 150, 60, 20, 50, 'circle'), sc('mono', 55, 50, 200, 30, 0, 80)];
+  try { const saved = JSON.parse(get('vybraLive.scenes') || '[]'); saved.forEach((s, i) => { if (s && i < 8) scenes[i] = s; }); } catch { }
+  let scene = +(get('vybraLive.scene') ?? -1), armed = -1, storing = false;
+
+  const aside = document.querySelector('aside'), cards = [...aside.querySelectorAll('details.card')];
+  const deck = document.createElement('details');
+  deck.className = 'card'; deck.id = 'lvDeck'; deck.open = true;
+  deck.innerHTML = `<summary>Live</summary><div class="body"><div class="row"><div class="lbl"><span>Scenes · keys 1–8</span>
+    <button id="lvStore" title="Save the look on screen into a scene: press Save, then the scene (or Shift-click a scene)">Save</button></div>
+    <div id="lvPads"></div></div></div>`;
+  aside.prepend(deck);
+  const body = deck.lastChild, padsEl = $('lvPads');
+  body.append($('mapSeg').closest('.row'), ...['sens', 'cx', 'soft', 'flow', 'zoom'].map(k => $(k).closest('.row')), $('freeze').closest('label'));
+  cards.forEach(c => c.open = false); // everything else is one click away, out of the way
+  cards[3].querySelector('summary').textContent = 'Style';
+  cards[3].querySelector('.desc').textContent = 'Fine tuning of the look on the outputs.';
+  cards[4].querySelector('.body').append($('poster')); // a still of the figure, when you want one; not the main action during a set
+
+  padsEl.innerHTML = scenes.map((_, i) => `<button id="lvScene${i + 1}" aria-label="Scene ${i + 1}"><i>${i + 1}</i><span></span></button>`).join('');
+  const pads = [...padsEl.children];
+  function paint() {
+    pads.forEach((b, i) => {
+      const s = scenes[i];
+      b.style.background = `linear-gradient(180deg, transparent 40%, #000a), linear-gradient(90deg, ${(MAPS[s.map]?.c || [s.plate, s.grain]).join(', ')})`;
+      b.lastChild.textContent = s.name; b.title = `${s.name}: key ${i + 1}. Shift-click saves the look on screen here`;
+      b.classList.toggle('on', i === scene); b.classList.toggle('arm', i === armed);
+    });
+    deck.classList.toggle('storing', storing); $('lvStore').classList.toggle('on', storing);
+  }
+  const fire = el => el.dispatchEvent(new Event('input', { bubbles: true }));
+  const pick = (id, v) => $(id).querySelector(`[data-v="${v}"]`)?.click();
+  function recall(i) {
+    const s = scenes[i]; armed = -1; scene = i; put('vybraLive.scene', i);
+    if (s.shape !== S.shape) pick('shapeSeg', s.shape);
+    if (s.mat !== S.mat) pick('matSeg', s.mat);
+    for (const [k, id] of [['plate', 'cPlate'], ['grain', 'cGrain']]) if (s[k] !== S[k]) { $(id).value = s[k]; fire($(id)); }
+    if (s.map !== S.map) pick('mapSeg', s.map);
+    for (const k of SLIDERS) if (s[k] !== S[k]) { $(k).value = s[k]; fire($(k)); }
+    paint();
+  }
+  function go(i, store) {
+    if (store) {
+      scenes[i] = { name: S.map === 'originale' ? MAT[S.mat].name : MAPS[S.map].name, shape: S.shape, mat: S.mat, plate: S.plate, grain: S.grain, map: S.map, ...Object.fromEntries(SLIDERS.map(k => [k, S[k]])) };
+      put('vybraLive.scenes', JSON.stringify(scenes)); storing = false; scene = i; paint(); say(`Saved into scene ${i + 1}.`); return;
+    }
+    if (lk?.peers) { armed = i; paint(); } else recall(i); // with Link the change lands on the next beat, like a cue
+  }
+  padsEl.onclick = e => { const b = e.target.closest('button'); if (b) go(pads.indexOf(b), storing || e.shiftKey); };
+  $('lvStore').onclick = () => { storing = !storing; paint(); say(storing ? 'Now tap the scene to save the look on screen into.' : ''); };
+  document.addEventListener('keydown', e => {
+    const n = /^Digit([1-8])$/.exec(e.code);
+    if (!n || e.metaKey || e.ctrlKey || e.altKey || e.target.matches?.('input:not([type=range]):not([type=checkbox]), select, textarea')) return;
+    e.preventDefault(); go(n[1] - 1, storing || e.shiftKey);
+  });
+  paint();
+
   /* ---- MIDI learn: click a slider, button or switch, then move a knob, fader or pad */
   let maps = {}, learning = false, target = null, midiIn = [], note = '', noteUntil = 0;
   try { maps = JSON.parse(get('vybraLive.midi') || '{}'); } catch { }
   const sel = el => el.id ? '#' + el.id : el.dataset.v && el.parentElement.id ? `#${el.parentElement.id} [data-v="${el.dataset.v}"]` : null;
-  const nameOf = el => (el.closest('.row')?.querySelector('.lbl span')?.textContent || el.closest('label')?.textContent ||
+  const nameOf = el => (el.getAttribute('aria-label') || el.closest('.row')?.querySelector('.lbl span')?.textContent || el.closest('label')?.textContent ||
     [el.parentElement.getAttribute('aria-label'), el.textContent].filter(Boolean).join(' ')).trim();
   const hint = (t, ms = 4000) => { note = t; noteUntil = performance.now() + ms; render(); };
   const mark = el => { target?.classList.remove('lv-target'); target = el; el?.classList.add('lv-target'); };
@@ -224,24 +303,24 @@
     rOut.style.whiteSpace = 'pre-line';
     const n = Object.keys(maps).length;
     show(rMidi, note && now < noteUntil ? note : `${midiIn.length ? midiIn.join(', ') : 'no controller'} · ${n} mapped`, learning ? 'warn' : '');
-    on(kWall, app.wall); on(kSy, app.syphon); on(kLook, app.look === 'poster'); on(kLearn, app.learning); on(kBlack, app.blackout);
+    on(kWall, app.wall); on(kSy, app.syphon); on(kLearn, app.learning); on(kBlack, app.blackout);
   }
 
   /* ---- every frame: outputs, blackout fade, Link beats; the panel a few times a second */
-  let lk = null, lastBeat = -1, t0 = performance.now(), fr = 0;
+  let lastBeat = -1, t0 = performance.now(), fr = 0;
   L.on('link', d => { lk = d; });
   (function tick(t) {
     const dt = Math.min(.1, (t - t0) / 1000 || 0); t0 = t;
     if (wall?.w.closed) { wall = null; dirty = true; }
-    if (outSize()) dirty = true; // outputs run at full frame rate: flow, grain and glow keep moving
-    else { setAspect(1); if (view === 'plate' && $('viewSeg').children[1].classList.contains('on')) baseView('plate'); } // back to Vybra's own square plate
+    dirty = true; // full frame rate: flow, grain and glow keep moving
+    if (sy.on && sy.clients) syphonSend();
     if (fade !== fadeTo) fade = fadeTo > fade ? Math.min(fadeTo, fade + dt * 2) : Math.max(fadeTo, fade - dt * 2);
     if (amp > 0) heardAt = t;
     if (lk?.peers) {
       const b = Math.floor(lk.beat + (Date.now() - lk.at) / 60000 * lk.bpm);
-      if (lastBeat >= 0 && b > lastBeat) kick = Math.max(kick, b % 4 ? .6 : 1);
+      if (lastBeat >= 0 && b > lastBeat) { kick = Math.max(kick, b % 4 ? .6 : 1); if (armed >= 0) recall(armed); }
       lastBeat = b;
-    } else lastBeat = -1;
+    } else { lastBeat = -1; if (armed >= 0) recall(armed); }
     if (++fr % 15 === 0) render();
     requestAnimationFrame(tick);
   })(performance.now());

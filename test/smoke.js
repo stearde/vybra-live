@@ -1,4 +1,4 @@
-// A night with Vybra Live, end to end: input, wall, wide plate, Link, Syphon, blackout, look, recording, MIDI learn,
+// A night with Last Straw, end to end: input, wall, wide plate, Link, Syphon, blackout, scenes, recording, MIDI learn,
 // display hotplug, restart recovery. Uses Chromium's fake audio input (no microphone prompt) and a throwaway settings folder.
 const { _electron } = require('playwright-core'), ok = require('assert'), fs = require('fs'), os = require('os'), path = require('path');
 const dir = path.resolve(__dirname, '..'), data = fs.mkdtempSync(path.join(os.tmpdir(), 'vybra-live-test-'));
@@ -48,7 +48,7 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   ok((await titles()).some(t => t.includes('ON AIR')), 'title says on air');
 
   /* a wide wall: rectangular plate, grains on its nodal lines (a muted test tone drives it) */
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Vybra Wall').setContentSize(1400, 400));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Last Straw Wall').setContentSize(1400, 400));
   await page.evaluate(() => { const c = AudioNode.prototype.connect; AudioNode.prototype.connect = function (d, ...a) { return d instanceof AudioDestinationNode ? d : c.call(this, d, ...a); }; return setSource('tone'); });
   await page.waitForTimeout(4000);
   const rect = await page.evaluate(() => { const g = grains(); let s = 0, n = 0; for (let i = 0; i < g.length; i += 20) { s += A[Math.round(g[i + 1] * 511) * 512 + Math.round(g[i] * 511)]; n++; } let u = 0; for (const v of A) u += v; return { aspect: RA, onLines: +(s / n).toFixed(3), uniform: +(u / A.length).toFixed(3) }; });
@@ -63,11 +63,15 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   step('panel link', (await panel()).LINK);
   const ks = await page.evaluate(() => new Promise(r => { const t0 = performance.now(), hits = []; let prev = 0; const f = () => { if (kick > prev + .3) hits.push(Math.round(performance.now() - t0)); prev = kick; performance.now() - t0 < 2000 ? requestAnimationFrame(f) : r(hits); }; requestAnimationFrame(f); }));
   step('kicks (ms, ~469 apart)', ks); ok(ks.length >= 3 && ks.every((t, i) => !i || Math.abs(t - ks[i - 1] - 469) < 40), 'Link beats');
+  // with Link, a scene is a cue: it waits for the next beat
+  const cue = await page.evaluate(() => new Promise(r => { $('lvScene3').click(); const armed = lvScene3.classList.contains('arm') && S.map !== 'elettrico', t0 = performance.now();
+    const f = () => S.map === 'elettrico' ? r({ armed, landedMs: Math.round(performance.now() - t0) }) : performance.now() - t0 > 1000 ? r({ armed, landedMs: null }) : requestAnimationFrame(f); f(); }));
+  step('scene 3 with Link', cue); ok(cue.armed && cue.landedMs !== null && cue.landedMs <= 480, 'scene lands on the next beat');
   peer.stopUpdate(); peer.disable();
 
   /* Syphon: a real client receives the plate, right side up, at frame rate, while the page keeps its frame rate */
   const Sy = require('node-syphon'), sdir = new Sy.SyphonServerDirectory(); sdir.listen();
-  const server = () => sdir.servers.find(d => d.SyphonServerDescriptionNameKey === 'Vybra Live');
+  const server = () => sdir.servers.find(d => d.SyphonServerDescriptionNameKey === 'Last Straw');
   await page.click('#lvSyphon');
   const found = await new Promise((res, rej) => { const t0 = Date.now(), f = () => server() ? res(server()) : Date.now() - t0 > 8000 ? rej(new Error('no Syphon server')) : setTimeout(f, 100); f(); });
   const client = new Sy.SyphonOpenGLClient(found); let frames = 0, last = null;
@@ -96,11 +100,18 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   await page.click('#lvBlack'); await page.waitForTimeout(900);
   ok(await lum(wall) > 5 && !(await checked('Blackout')), 'blackout off brings the picture back');
 
-  /* look: Vybra's own Poster switch picks the outputs' look while on air; the page stays on the plate */
-  await page.click('#viewSeg [data-v=poster]'); await page.waitForTimeout(400);
-  const lk = { menu: await checked('Look: poster style'), view: await page.evaluate(() => view), button: await page.evaluate(() => lvLook.classList.contains('on')) };
-  step('Poster pressed while on air', lk); ok(lk.menu && lk.view === 'plate' && lk.button, 'poster look on the outputs');
-  await page.click('#lvLook'); await page.waitForTimeout(300); ok(await checked('Look: plate'), 'look back to plate');
+  /* scenes: a key recalls one at once (no Link peers now); Save stores the look on screen; a colour never leaves the plate view */
+  await page.waitForTimeout(1500); // the Link session has noticed the peer is gone
+  await page.keyboard.press('4'); await page.waitForTimeout(300);
+  const s4 = await page.evaluate(() => ({ map: S.map, shape: S.shape, soft: S.soft, on: lvScene4.classList.contains('on'), view }));
+  step('key 4', s4); ok(s4.map === 'notte' && s4.shape === 'circle' && s4.soft === 75 && s4.on && s4.view === 'plate', 'key recalls the scene');
+  await page.click('#mapSeg [data-v=mono]'); await page.click('#lvStore'); await page.click('#lvScene8');
+  const st = await page.evaluate(() => ({ saved: JSON.parse(localStorage.getItem('vybraLive.scenes'))[7], view, msg: $('msg').textContent }));
+  step('saved into 8', { map: st.saved.map, shape: st.saved.shape, view: st.view, msg: st.msg });
+  ok(st.saved.map === 'mono' && st.saved.shape === 'circle' && st.view === 'plate' && /scene 8/.test(st.msg), 'Save stores the look into a scene');
+  await page.keyboard.press('1'); await page.waitForTimeout(300);
+  ok(await page.evaluate(() => S.map === 'originale' && S.shape === 'square'), 'back to scene 1');
+  await glCheck('scenes');
 
   /* recording while on air films the outputs, and saves without a dialog (here into a temporary Movies folder) */
   const movies = path.join(data, 'Movies');
@@ -109,11 +120,11 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   await page.click('#recBtn'); await page.waitForTimeout(2500);
   const rec = await page.evaluate(() => ({ w: pv.width, h: pv.height }));
   await page.click('#recBtn'); await page.waitForTimeout(2500);
-  const files = fs.existsSync(path.join(movies, 'Vybra Live')) ? fs.readdirSync(path.join(movies, 'Vybra Live')).map(f => [f, fs.statSync(path.join(movies, 'Vybra Live', f)).size]) : [];
+  const files = fs.existsSync(path.join(movies, 'Last Straw')) ? fs.readdirSync(path.join(movies, 'Last Straw')).map(f => [f, fs.statSync(path.join(movies, 'Last Straw', f)).size]) : [];
   const msg = await page.evaluate(() => $('msg').textContent);
   await glCheck('recording');
   step('recording while on air', { ...rec, files, msg });
-  ok(Math.abs(rec.w / rec.h - 3.5) < .1 && files.length === 1 && files[0][1] > 10000, 'records the wall picture into Movies › Vybra Live');
+  ok(Math.abs(rec.w / rec.h - 3.5) < .1 && files.length === 1 && files[0][1] > 10000, 'records the wall picture into Movies › Last Straw');
   ok(/Saved in Movies/.test(msg), 'says where it saved');
 
   /* MIDI learn: the panel guides each step */
@@ -126,7 +137,7 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
 
   /* an LED processor plugged in mid-set: the wall moves to it, full screen, and comes back when it is unplugged */
   const hot = await app.evaluate(async ({ screen, BrowserWindow }) => {
-    const real = screen.getAllDisplays.bind(screen), p = screen.getPrimaryDisplay(), wallNow = () => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Vybra Wall');
+    const real = screen.getAllDisplays.bind(screen), p = screen.getPrimaryDisplay(), wallNow = () => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Last Straw Wall');
     screen.getAllDisplays = () => [...real(), { ...p, id: 777, label: 'LED processor', internal: false }];
     screen.emit('display-added', {}, {}); await new Promise(r => setTimeout(r, 1500));
     const full = wallNow()?.isSimpleFullScreen();
@@ -148,12 +159,12 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   await page.waitForTimeout(2500);
   const again = { windows: await titles(), source: await page.evaluate(() => S.src), output: (await panel()).OUTPUT };
   step('after a restart', again);
-  ok(again.windows.includes('Vybra Wall') && /Syphon/.test(again.output) && again.source === 'mic', 'wall, Syphon and listening come back');
+  ok(again.windows.includes('Last Straw Wall') && /Syphon/.test(again.output) && again.source === 'mic', 'wall, Syphon and listening come back');
   ok(server(), 'Syphon server back');
 
   /* off air: square plate again, nothing left behind */
   await page.click('#lvSyphon'); await page.click('#lvWall'); await page.waitForTimeout(1500);
-  ok(await page.evaluate(() => RA) === 1 && !(await titles()).some(t => t === 'Vybra Wall' || t.includes('ON AIR')), 'off air: square plate, no wall');
+  ok(await page.evaluate(() => RA) === 1 && !(await titles()).some(t => t === 'Last Straw Wall' || t.includes('ON AIR')), 'off air: square plate, no wall');
   ok(!server(), 'Syphon server gone');
   client.dispose(); sdir.dispose();
   await app.close();

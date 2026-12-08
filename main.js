@@ -1,4 +1,4 @@
-// Vybra Live: Vybra's index.html in a Mac app, with a full-screen output for the LED wall, a Syphon output (Resolume, MadMapper…),
+// Last Straw: Vybra's index.html in a Mac app, with a full-screen output for the LED wall, a Syphon output (Resolume, MadMapper…),
 // a chosen audio input (the mixer's booth/rec out), Ableton Link beats, MIDI learn and a blackout, all shown in the page's LIVE panel.
 const { app, BrowserWindow, Menu, protocol, net, session, screen, ipcMain, dialog, powerSaveBlocker } = require('electron');
 const path = require('path'), fs = require('fs'), { pathToFileURL } = require('url');
@@ -12,10 +12,14 @@ let Syphon = null;
 try { Syphon = require('node-syphon'); } catch (e) { console.error('Syphon unavailable:', e.message); }
 
 if (process.env.VYBRA_USER_DATA) app.setPath('userData', process.env.VYBRA_USER_DATA); // tests run on their own settings
+else { // the app was called Vybra Live: its settings, scenes and MIDI mappings move to the new name once
+  const old = path.join(app.getPath('appData'), 'Vybra Live'), cur = app.getPath('userData');
+  try { if (!fs.existsSync(cur) && fs.existsSync(old)) fs.renameSync(old, cur); } catch (e) { console.warn('Settings not moved:', e.message); }
+}
 
 /* ---- the live setup, kept between launches: after a restart (or a crash) the show comes back as it was */
 const CFG = path.join(app.getPath('userData'), 'live.json');
-const cfg = Object.assign({ wall: false, syphon: false, look: 'plate', link: true, display: 0 }, (() => { try { return JSON.parse(fs.readFileSync(CFG, 'utf8')); } catch { return {}; } })());
+const cfg = Object.assign({ wall: false, syphon: false, link: true, display: 0 }, (() => { try { return JSON.parse(fs.readFileSync(CFG, 'utf8')); } catch { return {}; } })());
 let quitting = false; // windows closing because the app quits must not be saved as "wall off"
 const save = () => { if (!quitting) try { fs.writeFileSync(CFG, JSON.stringify(cfg)); } catch (e) { console.error('Settings not saved:', e.message); } };
 
@@ -29,12 +33,12 @@ function status() {
   send('status', {
     link: link ? { on: !!link.linkEnable, bpm: lk.bpm, peers: lk.peers } : null,
     wall: wallWin ? (d ? `${d.label || 'Display'} · ${d.size.width}×${d.size.height}` : 'preview window (no external display)') : '',
-    syphon: syphon ? (syClients ? 'sending' : 'waiting for a client') : '', look: cfg.look, blackout: black, learning,
+    syphon: syphon ? (syClients ? 'sending' : 'waiting for a client') : '', blackout: black, learning,
   });
   // the Mac must not sleep or dim the wall in the middle of a set
   if (onAir() && awake < 0) awake = powerSaveBlocker.start('prevent-display-sleep');
   if (!onAir() && awake >= 0) { powerSaveBlocker.stop(awake); awake = -1; }
-  win?.setTitle(['Vybra Live', onAir() && 'ON AIR', link?.linkEnable && lk.peers && `Link ${lk.bpm.toFixed(1)} BPM`].filter(Boolean).join(' · '));
+  win?.setTitle(['Last Straw', onAir() && 'ON AIR', link?.linkEnable && lk.peers && `Link ${lk.bpm.toFixed(1)} BPM`].filter(Boolean).join(' · '));
 }
 
 /* ---- wall: borderless and full screen on the chosen (or first external) display; a preview window when there is none.
@@ -58,7 +62,7 @@ function followDisplays() {
 function setSyphon(on) {
   if (!Syphon || !on === !syphon) return;
   if (on) {
-    syphon = new Syphon.SyphonMetalServer('Vybra Live');
+    syphon = new Syphon.SyphonMetalServer('Last Straw');
     // read back only while someone is watching: hasClients turns the copy on and off
     syTimer = setInterval(() => { const c = syphon.hasClients; if (c !== syClients) { syClients = c; send('syphon', { on: true, clients: c }); status(); } }, 250);
   } else { clearInterval(syTimer); syphon.dispose(); syphon = null; syClients = false; }
@@ -67,13 +71,11 @@ function setSyphon(on) {
   buildMenu(); status();
 }
 
-const setLook = v => { cfg.look = v; save(); send('look', v); buildMenu(); status(); };
 const setBlackout = on => { black = on; send('blackout', on); buildMenu(); status(); };
 const setLearning = on => { learning = on; send('learn', on); buildMenu(); status(); };
 const setLink = on => { if (!link) return; on ? link.enable() : link.disable(); cfg.link = on; save(); buildMenu(); status(); };
 const commands = {
   wall: () => toggleWall(), syphon: () => setSyphon(!syphon), blackout: () => setBlackout(!black), learn: () => setLearning(!learning),
-  look: () => setLook(cfg.look === 'poster' ? 'plate' : 'poster'), poster: () => setLook('poster'), plate: () => setLook('plate'),
 };
 
 function buildMenu() {
@@ -92,8 +94,6 @@ function buildMenu() {
         },
         { label: 'Syphon output', type: 'checkbox', checked: !!syphon, enabled: !!Syphon, click: () => setSyphon(!syphon) },
         { type: 'separator' },
-        { label: 'Look: plate', type: 'radio', checked: cfg.look === 'plate', click: () => setLook('plate') },
-        { label: 'Look: poster style', type: 'radio', checked: cfg.look === 'poster', click: () => setLook('poster') },
         { label: 'Blackout', type: 'checkbox', checked: black, accelerator: 'CmdOrCtrl+B', click: () => setBlackout(!black) },
         { type: 'separator' },
         { label: 'MIDI learn', type: 'checkbox', accelerator: 'CmdOrCtrl+L', checked: learning, click: () => setLearning(!learning) },
@@ -105,7 +105,7 @@ function buildMenu() {
     {
       label: 'Audio input', submenu: devices.length
         ? devices.map(d => ({ label: d.label || 'Input ' + d.deviceId.slice(0, 6), type: 'radio', checked: d.deviceId === inputId, click: () => { inputId = d.deviceId; send('input', inputId); } }))
-        : [{ label: 'No inputs yet: allow the microphone for Vybra Live', enabled: false }],
+        : [{ label: 'No inputs yet: allow the microphone for Last Straw', enabled: false }],
     },
     { role: 'viewMenu' },
     { role: 'windowMenu' },
@@ -131,19 +131,19 @@ app.whenReady().then(() => {
   const allow = ['media', 'midi', 'midiSysex', 'fullscreen', 'wake-lock', 'screen-wake-lock'];
   session.defaultSession.setPermissionRequestHandler((wc, p, cb) => cb(allow.includes(p)));
   session.defaultSession.setPermissionCheckHandler((wc, p) => allow.includes(p));
-  // videos and posters save straight to Movies/Pictures › Vybra Live: no Save dialog in the middle of a set
+  // videos and posters save straight to Movies/Pictures › Last Straw: no Save dialog in the middle of a set
   session.defaultSession.on('will-download', (e, item) => {
     const name = item.getFilename(), kind = /\.(png|jpe?g)$/i.test(name) ? 'pictures' : 'videos';
-    const folder = path.join(app.getPath(kind), 'Vybra Live');
+    const folder = path.join(app.getPath(kind), 'Last Straw');
     fs.mkdirSync(folder, { recursive: true });
     let file = path.join(folder, name);
     for (let i = 2; fs.existsSync(file); i++) file = path.join(folder, name.replace(/(\.\w+)$/, ` ${i}$1`));
     item.setSavePath(file);
-    item.once('done', (ev, state) => send('saved', state === 'completed' ? `Saved in ${kind === 'videos' ? 'Movies' : 'Pictures'} › Vybra Live › ${path.basename(file)}` : `Not saved (${state}).`));
+    item.once('done', (ev, state) => send('saved', state === 'completed' ? `Saved in ${kind === 'videos' ? 'Movies' : 'Pictures'} › Last Straw › ${path.basename(file)}` : `Not saved (${state}).`));
   });
 
   win = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 1100, minHeight: 700, backgroundColor: '#060607', title: 'Vybra Live',
+    width: 1440, height: 900, minWidth: 1100, minHeight: 700, backgroundColor: '#060607', title: 'Last Straw',
     // autoplay: after a restart the input starts listening again without a click
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
@@ -152,7 +152,7 @@ app.whenReady().then(() => {
     if (frameName !== 'vybra-wall') return { action: 'deny' };
     const d = wallDisplay(); wallMode = d ? d.id : 'preview';
     const o = d ? { ...d.bounds, frame: false } : { x: 80, y: 80, width: 960, height: 540 };
-    return { action: 'allow', overrideBrowserWindowOptions: { ...o, backgroundColor: '#000', title: 'Vybra Wall', autoHideMenuBar: true, webPreferences: { backgroundThrottling: false } } };
+    return { action: 'allow', overrideBrowserWindowOptions: { ...o, backgroundColor: '#000', title: 'Last Straw Wall', autoHideMenuBar: true, webPreferences: { backgroundThrottling: false } } };
   });
   win.webContents.on('did-create-window', w => {
     wallWin = w; cfg.wall = true; save(); buildMenu(); status();
@@ -160,9 +160,9 @@ app.whenReady().then(() => {
     w.on('closed', () => { wallWin = null; cfg.wall = false; save(); buildMenu(); status(); });
   });
   win.webContents.on('did-finish-load', async () => {
-    await win.webContents.executeJavaScript(fs.readFileSync(path.join(__dirname, 'live.js'), 'utf8'));
+    const logo = fs.readFileSync(path.join(__dirname, 'logo.svg'), 'utf8');
+    await win.webContents.executeJavaScript(`window.appLogo = ${JSON.stringify(logo)};\n` + fs.readFileSync(path.join(__dirname, 'live.js'), 'utf8'));
     // the show comes back as it was
-    send('look', cfg.look);
     if (syphon) send('syphon', { on: true, clients: syClients }); else if (cfg.syphon) setSyphon(true);
     if (cfg.wall && !wallWin) toggleWall(true);
     status();
@@ -170,7 +170,7 @@ app.whenReady().then(() => {
   // quitting while on air stops the wall and Syphon: ask first
   win.on('close', e => {
     if (!onAir() || process.env.VYBRA_NO_CONFIRM) return;
-    const r = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep playing', 'Quit'], defaultId: 0, cancelId: 0, message: 'Vybra Live is on air', detail: 'Quitting stops the wall and the Syphon output. The next launch brings them back.' });
+    const r = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep playing', 'Quit'], defaultId: 0, cancelId: 0, message: 'Last Straw is on air', detail: 'Quitting stops the wall and the Syphon output. The next launch brings them back.' });
     if (r === 0) { e.preventDefault(); quitting = false; } else quitting = true;
   });
   win.on('closed', () => { win = null; app.quit(); });
