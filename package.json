@@ -1,0 +1,29 @@
+{
+  "name": "vybra-live",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Vybra on an LED wall, driven by the DJ: line input, Ableton Link, MIDI learn",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "rebuild": "electron-rebuild -f -w abletonlink",
+    "test": "node test/smoke.js",
+    "dist": "rm -rf build dist && mkdir -p build/vybra && cp ../Vybra/index.html build/vybra/ && cp -R ../Vybra/fonts build/vybra/ && electron-packager . 'Vybra Live' --platform=darwin --arch=arm64 --out=dist --asar.unpackDir='node_modules/node-syphon/dist' --overwrite --icon=icon.icns --app-bundle-id=com.stearde.vybralive --extend-info=Info.extra.plist --extra-resource=build/vybra --ignore='^/(test|build|dist)(/|$)' --ignore='[.]command$' && codesign --force --deep --sign - 'dist/Vybra Live-darwin-arm64/Vybra Live.app'"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@electron/rebuild": "^4.2.1",
+    "electron": "^45.6.1",
+    "playwright-core": "1.65"
+  },
+  "dependencies": {
+    "abletonlink": "^0.2.0-beta.0",
+    "node-syphon": "^1.6.0"
+  },
+  "allowScripts": {
+    "abletonlink@0.2.0-beta.0": true,
+    "electron@45.6.1": true,
+    "node-syphon@1.6.0": true
+  },
+  "productName": "Vybra Live"
+}

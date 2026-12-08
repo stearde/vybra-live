@@ -1,0 +1,163 @@
+// A night with Vybra Live, end to end: input, wall, wide plate, Link, Syphon, blackout, look, recording, MIDI learn,
+// display hotplug, restart recovery. Uses Chromium's fake audio input (no microphone prompt) and a throwaway settings folder.
+const { _electron } = require('playwright-core'), ok = require('assert'), fs = require('fs'), os = require('os'), path = require('path');
+const dir = path.resolve(__dirname, '..'), data = fs.mkdtempSync(path.join(os.tmpdir(), 'vybra-live-test-'));
+const exe = process.env.VYBRA_APP || dir + '/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'; // VYBRA_APP: test the packaged app
+const launch = () => _electron.launch({
+  args: [...(process.env.VYBRA_APP ? [] : [dir]), '--use-fake-device-for-media-stream'], executablePath: exe,
+  env: { ...process.env, VYBRA_USER_DATA: data, VYBRA_NO_CONFIRM: '1' },
+});
+const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v : JSON.stringify(v));
+
+(async () => {
+  let app = await launch(), page = await app.firstWindow();
+  const logs = [];
+  page.on('console', m => logs.push(m.type() + ': ' + m.text())); page.on('pageerror', e => logs.push('ERR ' + e.message));
+  await page.waitForFunction(() => window.__vybraLive, null, { timeout: 15000 });
+  const menu = (...labels) => app.evaluate(({ Menu }, labels) => {
+    let items = Menu.getApplicationMenu().items;
+    for (const l of labels.slice(0, -1)) items = items.find(i => i.label === l).submenu.items;
+    const want = labels.at(-1), it = items.find(i => typeof want === 'string' ? i.label === want : new RegExp(want.re).test(i.label));
+    it.click(); return it.label;
+  }, labels);
+  const checked = label => app.evaluate(({ Menu }, label) => Menu.getApplicationMenu().items.find(m => m.label === 'Live').submenu.items.find(i => i.label === label).checked, label);
+  const panel = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#live > span')].map(s => { const b = s.querySelector('b'); return [s.firstChild.textContent, b.textContent + (b.className ? ` [${b.className}]` : '')]; })));
+  const titles = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => w.getTitle()));
+  // real WebGL errors (gl.getError) after each phase; Chromium's console only says "too many errors" once its readback notices pile up
+  const glErrors = [], glCheck = async phase => { const e = await page.evaluate(() => { const o = []; let x; while ((x = gl.getError()) && o.length < 5) o.push(x); return o; }); if (e.length) glErrors.push(phase + ': ' + e); };
+  const lum = p => p.evaluate(() => { const c = document.querySelector('canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0, n = 0; for (let i = 0; i < d.length; i += 4 * 101) { s += d[i] + d[i + 1] + d[i + 2]; n++; } return +(s / n / 3).toFixed(1); });
+
+  /* before the set: the panel says what to do */
+  await page.waitForTimeout(1500);
+  const p0 = await panel(); step('panel at launch', p0);
+  ok(/Audio input menu/.test(p0.INPUT), 'asks for the mixer input');
+  ok(await page.evaluate(() => document.fonts.check('16px "Familjen Grotesk"')), 'font');
+
+  /* the mixer input: choosing it starts listening */
+  const chosen = await menu('Audio input', { re: 'Fake Audio Input 1' });
+  await page.waitForTimeout(1500);
+  const p1 = await panel(); step('input chosen', p1.INPUT);
+  ok(await page.evaluate(() => S.src === 'mic'), 'choosing the input starts listening');
+  ok(p1.INPUT.includes(chosen), 'panel names the input');
+
+  /* the wall */
+  const [wall] = await Promise.all([app.waitForEvent('window'), page.click('#lvWall')]);
+  await page.waitForTimeout(800);
+  const p2 = await panel(); step('wall on', p2.OUTPUT);
+  ok(/Wall/.test(p2.OUTPUT) && await page.evaluate(() => lvWall.classList.contains('on')), 'panel shows the wall');
+  ok((await titles()).some(t => t.includes('ON AIR')), 'title says on air');
+
+  /* a wide wall: rectangular plate, grains on its nodal lines (a muted test tone drives it) */
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Vybra Wall').setContentSize(1400, 400));
+  await page.evaluate(() => { const c = AudioNode.prototype.connect; AudioNode.prototype.connect = function (d, ...a) { return d instanceof AudioDestinationNode ? d : c.call(this, d, ...a); }; return setSource('tone'); });
+  await page.waitForTimeout(4000);
+  const rect = await page.evaluate(() => { const g = grains(); let s = 0, n = 0; for (let i = 0; i < g.length; i += 20) { s += A[Math.round(g[i + 1] * 511) * 512 + Math.round(g[i] * 511)]; n++; } let u = 0; for (const v of A) u += v; return { aspect: RA, onLines: +(s / n).toFixed(3), uniform: +(u / A.length).toFixed(3) }; });
+  await glCheck('wide plate');
+  step('wide plate', rect); ok(rect.aspect > 3 && rect.onLines < rect.uniform * .4, 'grains on the nodal lines of the wide plate');
+  step('panel input, test tone', (await panel()).INPUT);
+  await wall.screenshot({ path: path.join(os.tmpdir(), 'vybra-wall.png') });
+
+  /* Link: a real peer at 128 BPM; the sand jumps on its beats */
+  const peer = new (require('abletonlink'))(); peer.enable(); await page.waitForTimeout(1500); peer.bpm = 128; peer.startUpdate(20);
+  await page.waitForTimeout(2500);
+  step('panel link', (await panel()).LINK);
+  const ks = await page.evaluate(() => new Promise(r => { const t0 = performance.now(), hits = []; let prev = 0; const f = () => { if (kick > prev + .3) hits.push(Math.round(performance.now() - t0)); prev = kick; performance.now() - t0 < 2000 ? requestAnimationFrame(f) : r(hits); }; requestAnimationFrame(f); }));
+  step('kicks (ms, ~469 apart)', ks); ok(ks.length >= 3 && ks.every((t, i) => !i || Math.abs(t - ks[i - 1] - 469) < 40), 'Link beats');
+  peer.stopUpdate(); peer.disable();
+
+  /* Syphon: a real client receives the plate, right side up, at frame rate, while the page keeps its frame rate */
+  const Sy = require('node-syphon'), sdir = new Sy.SyphonServerDirectory(); sdir.listen();
+  const server = () => sdir.servers.find(d => d.SyphonServerDescriptionNameKey === 'Vybra Live');
+  await page.click('#lvSyphon');
+  const found = await new Promise((res, rej) => { const t0 = Date.now(), f = () => server() ? res(server()) : Date.now() - t0 > 8000 ? rej(new Error('no Syphon server')) : setTimeout(f, 100); f(); });
+  const client = new Sy.SyphonOpenGLClient(found); let frames = 0, last = null;
+  client.on('data', f => { frames++; last = f; });
+  await page.waitForTimeout(2000); frames = 0; await page.waitForTimeout(1000);
+  const fps = frames;
+  const ft = await page.evaluate(() => new Promise(r => { const t = []; let p = performance.now(); const f = n => { t.push(n - p); p = n; t.length < 180 ? requestAnimationFrame(f) : r({ avg: +(t.reduce((a, b) => a + b) / t.length).toFixed(1), max: +Math.max(...t).toFixed(1), slow: t.filter(x => x > 17.5).length }); }; requestAnimationFrame(f); }));
+  const rowsOf = (buf, w, h, n = 24) => Array.from({ length: n }, (_, b) => { let s = 0; for (let y = Math.floor(b * h / n); y < (b + 1) * h / n; y += 2) for (let x = 0; x < w; x += 7) { const i = (y * w + x) * 4; s += buf[i] + buf[i + 1] + buf[i + 2]; } return s; });
+  const corr = (a, b) => { const m = v => v.reduce((x, y) => x + y) / v.length, ma = m(a), mb = m(b); let n = 0, da = 0, db = 0; a.forEach((v, i) => { n += (v - ma) * (b[i] - mb); da += (v - ma) ** 2; db += (b[i] - mb) ** 2; }); return n / Math.sqrt(da * db); };
+  await page.evaluate(() => { stopSources(); S.src = ''; }); await page.waitForTimeout(500); // the sand stands still
+  const wallRows = await wall.evaluate(`(${rowsOf})((c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data)(document.querySelector('canvas')), ...(c => [c.width, c.height])(document.querySelector('canvas')))`);
+  const sy = { size: last.width + 'x' + last.height, fps, upright: +corr(rowsOf(last.buffer, last.width, last.height), wallRows).toFixed(2), mirrored: +corr(rowsOf(last.buffer, last.width, last.height), [...wallRows].reverse()).toFixed(2) };
+  await glCheck('syphon');
+  step('syphon', sy); step('frames, wall + Syphon client', ft); step('panel output', (await panel()).OUTPUT);
+  ok(fps >= 50, 'Syphon at frame rate'); ok(Math.abs(last.width / last.height - 3.5) < .1 && last.width * last.height <= 1920 * 1080, 'Syphon: wall proportions, at most 1080p pixels');
+  ok(sy.upright > .8 && sy.upright > sy.mirrored, 'Syphon right side up'); ok(ft.slow <= 2, 'no slow frames');
+  ok(/sending/.test((await panel()).OUTPUT), 'panel shows Syphon sending');
+
+  /* blackout: fades every output to black and back */
+  const before = await lum(wall);
+  await menu('Live', 'Blackout'); await page.waitForTimeout(900);
+  const dark = await lum(wall), syDark = rowsOf(last.buffer, last.width, last.height).reduce((a, b) => a + b);
+  step('blackout', { before, dark, syphon: syDark, panel: (await panel()).OUTPUT });
+  ok(dark < 1 && before > 5, 'wall goes black'); ok(syDark < 50, 'Syphon goes black'); ok(/BLACKOUT/.test((await panel()).OUTPUT), 'panel says blackout');
+  await glCheck('blackout');
+  await page.click('#lvBlack'); await page.waitForTimeout(900);
+  ok(await lum(wall) > 5 && !(await checked('Blackout')), 'blackout off brings the picture back');
+
+  /* look: Vybra's own Poster switch picks the outputs' look while on air; the page stays on the plate */
+  await page.click('#viewSeg [data-v=poster]'); await page.waitForTimeout(400);
+  const lk = { menu: await checked('Look: poster style'), view: await page.evaluate(() => view), button: await page.evaluate(() => lvLook.classList.contains('on')) };
+  step('Poster pressed while on air', lk); ok(lk.menu && lk.view === 'plate' && lk.button, 'poster look on the outputs');
+  await page.click('#lvLook'); await page.waitForTimeout(300); ok(await checked('Look: plate'), 'look back to plate');
+
+  /* recording while on air films the outputs, and saves without a dialog (here into a temporary Movies folder) */
+  const movies = path.join(data, 'Movies');
+  await app.evaluate(({ app }, d) => app.setPath('videos', d), movies);
+  await page.evaluate(() => setSource('tone'));
+  await page.click('#recBtn'); await page.waitForTimeout(2500);
+  const rec = await page.evaluate(() => ({ w: pv.width, h: pv.height }));
+  await page.click('#recBtn'); await page.waitForTimeout(2500);
+  const files = fs.existsSync(path.join(movies, 'Vybra Live')) ? fs.readdirSync(path.join(movies, 'Vybra Live')).map(f => [f, fs.statSync(path.join(movies, 'Vybra Live', f)).size]) : [];
+  const msg = await page.evaluate(() => $('msg').textContent);
+  await glCheck('recording');
+  step('recording while on air', { ...rec, files, msg });
+  ok(Math.abs(rec.w / rec.h - 3.5) < .1 && files.length === 1 && files[0][1] > 10000, 'records the wall picture into Movies › Vybra Live');
+  ok(/Saved in Movies/.test(msg), 'says where it saved');
+
+  /* MIDI learn: the panel guides each step */
+  await menu('Live', 'MIDI learn'); await page.waitForTimeout(200);
+  await page.click('#zoom'); await page.waitForTimeout(200);
+  const learn = (await panel()).MIDI; step('MIDI learn, slider clicked', learn);
+  ok(/move a knob.*Zoom/i.test(learn) && await page.evaluate(() => document.body.classList.contains('lv-learn')), 'learn guidance');
+  await page.click('#lvLearn'); await page.waitForTimeout(200);
+  ok(!(await page.evaluate(() => document.body.classList.contains('lv-learn'))) && !(await checked('MIDI learn')), 'learn off');
+
+  /* an LED processor plugged in mid-set: the wall moves to it, full screen, and comes back when it is unplugged */
+  const hot = await app.evaluate(async ({ screen, BrowserWindow }) => {
+    const real = screen.getAllDisplays.bind(screen), p = screen.getPrimaryDisplay(), wallNow = () => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Vybra Wall');
+    screen.getAllDisplays = () => [...real(), { ...p, id: 777, label: 'LED processor', internal: false }];
+    screen.emit('display-added', {}, {}); await new Promise(r => setTimeout(r, 1500));
+    const full = wallNow()?.isSimpleFullScreen();
+    screen.getAllDisplays = real; screen.emit('display-removed', {}, {}); await new Promise(r => setTimeout(r, 1500));
+    return { movedFullScreen: full, backToPreview: !!wallNow() && !wallNow().isSimpleFullScreen() };
+  });
+  await glCheck('hotplug');
+  step('display plugged in and out', hot); ok(hot.movedFullScreen && hot.backToPreview, 'wall follows the displays');
+
+  const errs = logs.filter(l => !l.startsWith('log') && !/READ-usage buffer|too many errors|Electron Security Warning/.test(l));
+  step('page messages', errs.join(' | ') || 'none'); step('WebGL errors', glErrors.join(' | ') || 'none');
+  ok(!errs.some(l => /^(ERR|error)/.test(l)), 'no page errors'); ok(!glErrors.length, 'no WebGL errors');
+
+  /* restart (or a crash): the show comes back as it was, listening included */
+  await menu('Audio input', { re: 'Fake Audio Input 1' }); await page.waitForTimeout(800);
+  await app.close();
+  app = await launch(); page = await app.firstWindow();
+  await page.waitForFunction(() => window.__vybraLive, null, { timeout: 15000 });
+  await page.waitForTimeout(2500);
+  const again = { windows: await titles(), source: await page.evaluate(() => S.src), output: (await panel()).OUTPUT };
+  step('after a restart', again);
+  ok(again.windows.includes('Vybra Wall') && /Syphon/.test(again.output) && again.source === 'mic', 'wall, Syphon and listening come back');
+  ok(server(), 'Syphon server back');
+
+  /* off air: square plate again, nothing left behind */
+  await page.click('#lvSyphon'); await page.click('#lvWall'); await page.waitForTimeout(1500);
+  ok(await page.evaluate(() => RA) === 1 && !(await titles()).some(t => t === 'Vybra Wall' || t.includes('ON AIR')), 'off air: square plate, no wall');
+  ok(!server(), 'Syphon server gone');
+  client.dispose(); sdir.dispose();
+  await app.close();
+  fs.rmSync(data, { recursive: true, force: true });
+  console.log('PASS');
+  process.kill(process.pid, 'SIGKILL'); // the Link peer aborts a normal exit (see main.js)
+})().catch(e => { console.error(e); process.exit(1); });

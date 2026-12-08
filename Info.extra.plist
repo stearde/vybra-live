@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Vybra Live listens to the mixer's booth or rec output to draw the sound on the plate.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Vybra Live joins the Ableton Link session of the DJ software on this network to follow its tempo.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Vybra Live does not use the camera.</string>
+</dict>
+</plist>
