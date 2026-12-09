@@ -1,0 +1,649 @@
+// Injected after live.js: the visuals other than Vybra's Chladni plate, and the FX that work on any of them.
+// Each one draws into Vybra's own WebGL canvas (glc) at the output's size, so the wall, Syphon and the control screen get it
+// exactly as they get the plate. visuals.js builds their controls and switches between them.
+(() => {
+  const ST = window.__stage;
+  if (!ST || window.__vybraLooks) return;
+  window.__vybraLooks = true;
+
+  /* ---- shared: GLSL noise and hash, palettes, the music as numbers */
+  const NOISE = `
+vec3 sn_m(vec3 x) { return x - floor(x * (1. / 289.)) * 289.; } vec4 sn_m(vec4 x) { return x - floor(x * (1. / 289.)) * 289.; }
+vec4 sn_p(vec4 x) { return sn_m(((x * 34.) + 1.) * x); }
+float snoise(vec3 v) {
+  const vec2 C = vec2(1. / 6., 1. / 3.); const vec4 D = vec4(0., .5, 1., 2.);
+  vec3 i = floor(v + dot(v, C.yyy)), x0 = v - i + dot(i, C.xxx), g = step(x0.yzx, x0.xyz), l = 1. - g, i1 = min(g.xyz, l.zxy), i2 = max(g.xyz, l.zxy);
+  vec3 x1 = x0 - i1 + C.xxx, x2 = x0 - i2 + C.yyy, x3 = x0 - D.yyy; i = sn_m(i);
+  vec4 p = sn_p(sn_p(sn_p(i.z + vec4(0., i1.z, i2.z, 1.)) + i.y + vec4(0., i1.y, i2.y, 1.)) + i.x + vec4(0., i1.x, i2.x, 1.));
+  vec3 ns = .142857142857 * D.wyz - D.xzx; vec4 j = p - 49. * floor(p * ns.z * ns.z), x_ = floor(j * ns.z), y_ = floor(j - 7. * x_);
+  vec4 x = x_ * ns.x + ns.yyyy, y = y_ * ns.x + ns.yyyy, h = 1. - abs(x) - abs(y), b0 = vec4(x.xy, y.xy), b1 = vec4(x.zw, y.zw);
+  vec4 s0 = floor(b0) * 2. + 1., s1 = floor(b1) * 2. + 1., sh = -step(h, vec4(0.)), a0 = b0.xzyw + s0.xzyw * sh.xxyy, a1 = b1.xzyw + s1.xzyw * sh.zzww;
+  vec3 p0 = vec3(a0.xy, h.x), p1 = vec3(a0.zw, h.y), p2 = vec3(a1.xy, h.z), p3 = vec3(a1.zw, h.w);
+  vec4 nm = 1.79284291400159 - .85373472095314 * vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)); p0 *= nm.x; p1 *= nm.y; p2 *= nm.z; p3 *= nm.w;
+  vec4 m = max(.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.); m = m * m;
+  return 42. * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+}`;
+  const HASH = `uint pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+float rnd(uint v) { return float(pcg(v)) / 4294967295.; }`;
+  const HEAD = '#version 300 es\nprecision highp float; precision highp int;\n';
+
+  // every program is listed here and compiled once, ahead of time (ST.warm): a shader compiled while on air stalls the frame it is first used in
+  const SH = {}, PR = {};
+  const use = n => PR[n] ||= prog(...SH[n]);
+  ST.warm = () => Object.keys(SH).filter(n => !PR[n]);
+  ST.warmOne = n => { try { use(n); } catch (e) { console.error('shader', n, e.message); } };
+
+  // palettes: Vybra's colour maps plus a few for light on black
+  const PALS = Object.assign(Object.fromEntries(Object.entries(MAPS).filter(([k]) => k !== 'originale').map(([k, v]) => [k, { name: v.name, c: v.c }])), {
+    nebula: { name: 'Nebula', c: ['#000000', '#0b1f7a', '#2f6bff', '#c98a5a', '#ffe2c4'] },
+    ice: { name: 'Ice', c: ['#000000', '#0a2a3a', '#7fd6ff', '#ffffff'] },
+    acid: { name: 'Acid', c: ['#000000', '#1a3300', '#b6ff00', '#f4ffd0'] },
+    rose: { name: 'Rose', c: ['#000000', '#3a0a2a', '#ff4fa3', '#ffd9ec'] },
+    aurora: { name: 'Aurora', c: ['#000000', '#002b2b', '#00d39a', '#6a5cff', '#f2e9ff'] },
+    lava: { name: 'Lava', c: ['#000000', '#3d0000', '#ff1e00', '#ffb000', '#fffbe0'] },
+  });
+  const palTex = {};
+  function pal(k) { // a 256×1 texture of the palette
+    if (palTex[k]) return palTex[k];
+    const t = texture(256, 1, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.RGBA, gl.UNSIGNED_BYTE, mapLUT((PALS[k] || PALS.mono).c));
+    return palTex[k] = t;
+  }
+  const palRGB = (k, x) => { const L = mapLUT((PALS[k] || PALS.mono).c), i = Math.round(Math.min(1, Math.max(0, x)) * 255) * 4; return [L[i] / 255, L[i + 1] / 255, L[i + 2] / 255]; };
+
+  /* ---- as little delay as the sound allows. Vybra reads the notes from the last 85 ms of sound (pitch needs that much); the beat
+     and the bass are read here from the last 10 ms instead: a low band and a high band, each against its own recent average.
+     Measured on a click track: a frame (~16 ms) ahead of Vybra's own beats. They make the plate's sand jump too */
+  const fast = ST.fast = { a: null, buf: new Float32Array(1024), avg: [1e-4, 1e-4], pk: [1e-5, 1e-5], env: [0, 0], at: [0, 0], hits: 0 };
+  function tap() {
+    if (fast.a || typeof analyser === 'undefined' || !analyser || !ac) return false;
+    fast.a = [['lowpass', 150], ['highpass', 2500]].map(([type, f]) => {
+      const b = ac.createBiquadFilter(), a = ac.createAnalyser(); b.type = type; b.frequency.value = f; a.fftSize = 1024; a.smoothingTimeConstant = 0;
+      analyser.connect(b); b.connect(a); return a; // Vybra's analyser passes the sound on unchanged
+    });
+    return true;
+  }
+  function onset(now) {
+    if (!fast.a && !tap()) return 0;
+    const d = fast.buf, n = Math.min(1024, Math.round(ac.sampleRate * .01));
+    let hit = 0;
+    for (let j = 0; j < 2; j++) {
+      fast.a[j].getFloatTimeDomainData(d);
+      let s = 0, all = 0;
+      for (let i = 0; i < 1024; i++) { const x = d[i] * d[i]; all += x; if (i >= 1024 - n) s += x; }
+      const e = Math.sqrt(s / n), a = fast.avg[j];
+      fast.pk[j] = Math.max(e, fast.pk[j] * .996, 1e-5);
+      fast.env[j] = Math.min(1, Math.sqrt(all / 1024) / fast.pk[j] * 1.25); // ~21 ms: a 50 Hz kick's ripple doesn't flicker it
+      const rise = (e - a * 1.5) / fast.pk[j];
+      // highs (hats, snares) only nudge: the beat is the low band's. One hit per band per 120 ms: a kick's tail doesn't fire again
+      if (rise > .15 && now - fast.at[j] > 120) { fast.at[j] = now; hit = Math.max(hit, j ? .4 : Math.min(1, .35 + rise * 1.6)); if (!j) fast.hits++; }
+      fast.avg[j] += (e - a) * .06;
+    }
+    return hit;
+  }
+  const baseAnalyse = analyse;
+  analyse = (...x) => {
+    const before = kick; kick = 0; // before: Link's beats (live.js) stay in
+    const r = baseAnalyse(...x);
+    fast.vy = kick; // Vybra's own (late) reading alone, kept for the latency test
+    kick = amp > 0 ? Math.max(before * .85, onset(performance.now())) : 0;
+    return r;
+  };
+
+  // the music: level, bass, mids and highs (each against its own recent peak, so quiet and loud sets both move), the kick, and beats
+  const au = { amp: 0, kick: 0, bass: 0, mid: 0, high: 0, mix: 0, t: 0, dt: 0, beat: 0, beatAt: 0, since: 9 };
+  const band = [160, 2000, 1e-6];
+  let lastT = performance.now(), kickWas = 0;
+  function listen(now) {
+    au.dt = Math.min(.1, (now - lastT) / 1000); lastT = now; au.t += au.dt; au.since += au.dt;
+    au.amp += (amp - au.amp) * .3; au.kick = kick; au.mix = mix;
+    const on = amp > 0;
+    au.bass += ((on ? fast.env[0] : 0) - au.bass) * (fast.env[0] > au.bass ? .7 : .15);
+    au.high += ((on ? fast.env[1] : 0) - au.high) * (fast.env[1] > au.high ? .7 : .15);
+    let e = 0;
+    if (on && fd && ac) { const hz = ac.sampleRate / analyser.fftSize; for (let i = Math.ceil(band[0] / hz), n = Math.floor(band[1] / hz); i <= n; i++) e += 10 ** (Math.max(-160, fd[i]) / 10); }
+    band[2] = Math.max(e, band[2] * .995, 1e-6);
+    const v = on ? Math.sqrt(e / band[2]) : 0;
+    au.mid += (v - au.mid) * (v > au.mid ? .5 : .12);
+    if (kick > .5 && kickWas <= .3) { au.beat++; au.beatAt = now; au.since = 0; } // a hit: Link's beats or the music's own
+    kickWas = kick;
+  }
+
+  // the output's size; the canvas grows with it
+  const size = (W, H) => { if (glc.width !== W || glc.height !== H) { glc.width = W; glc.height = H; } gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); };
+  const full = (P) => { gl.useProgram(P.p); gl.bindVertexArray(noVao); };
+  const tex = (unit, t, P, name) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(P.u[name], unit); };
+  const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // three.js changes how pictures are unpacked (flipped, premultiplied) and doesn't always put it back
+  const unpack = () => { gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); };
+
+  // a texture as big as the output, for what was just drawn (trails, FX, the Mosaic's source)
+  const grabs = {};
+  function grab(name, W, H) {
+    let g = grabs[name];
+    if (!g || g.w !== W || g.h !== H) { if (g) gl.deleteTexture(g.t); g = grabs[name] = { t: texture(W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR), w: W, h: H }; }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, g.t); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, W, H);
+    return g.t;
+  }
+  SH.copy = [FULL_VS, HEAD + 'in vec2 v; uniform sampler2D uT; uniform float uA; out vec4 o; void main() { o = vec4(texture(uT, vec2(v.x, 1. - v.y)).rgb * uA, 1.); }'];
+  // the last picture, fainter: what moves leaves a trail
+  function trails(W, H, k) {
+    const g = grabs.trail;
+    if (k > .01 && g && g.w === W && g.h === H) { const P = use('copy'); full(P); tex(0, g.t, P, 'uT'); gl.uniform1f(P.u.uA, k); gl.disable(gl.BLEND); tri(); }
+    else { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+  }
+  const keepTrail = (W, H, k) => { if (k > .01) grab('trail', W, H); };
+
+  /* ---- glow: the picture's light, blurred at a quarter of its size and added back. It swells with the bass, flashes on the kick */
+  SH.bdown = [FULL_VS, HEAD + `in vec2 v; uniform sampler2D uT; uniform vec2 uPx; out vec4 o;
+void main() { vec2 q = vec2(v.x, 1. - v.y); vec3 c = (texture(uT, q - uPx).rgb + texture(uT, q + uPx).rgb + texture(uT, q + vec2(uPx.x, -uPx.y)).rgb + texture(uT, q - vec2(uPx.x, -uPx.y)).rgb) * .25;
+  o = vec4(max(c - .08, 0.) * 1.1, 1.); }`];
+  SH.blur = [FULL_VS, HEAD + `in vec2 v; uniform sampler2D uT; uniform vec2 uD; out vec4 o;
+void main() { vec2 q = vec2(v.x, 1. - v.y); vec3 c = texture(uT, q).rgb * .227 + (texture(uT, q + uD * 1.385).rgb + texture(uT, q - uD * 1.385).rgb) * .316
+  + (texture(uT, q + uD * 3.23).rgb + texture(uT, q - uD * 3.23).rgb) * .07; o = vec4(c, 1.); }`];
+  SH.badd = [FULL_VS, HEAD + 'in vec2 v; uniform sampler2D uT; uniform float uK; out vec4 o; void main() { o = vec4(texture(uT, vec2(v.x, 1. - v.y)).rgb * uK, 1.); }'];
+  let bl = null;
+  ST.bloom = (W, H, k) => {
+    if (k < .01) return;
+    const w = Math.max(2, W >> 2), h = Math.max(2, H >> 2);
+    if (!bl || bl.w !== w || bl.h !== h) {
+      if (bl) for (const x of [bl.a, bl.b]) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f); }
+      const mk = () => target(texture(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR));
+      bl = { w, h, a: mk(), b: mk() };
+    }
+    const src = grab('fx', W, H);
+    const run = (name, from, to, set) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.f : null); gl.viewport(0, 0, to ? w : W, to ? h : H);
+      const P = use(name); full(P); tex(0, from, P, 'uT'); set(P); tri();
+    };
+    gl.disable(gl.BLEND);
+    run('bdown', src, bl.a, P => gl.uniform2f(P.u.uPx, 1.5 / W, 1.5 / H));
+    for (const r of [1, 2.6]) { run('blur', bl.a.t, bl.b, P => gl.uniform2f(P.u.uD, r / w, 0)); run('blur', bl.b.t, bl.a, P => gl.uniform2f(P.u.uD, 0, r / h)); }
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    run('badd', bl.a.t, null, P => gl.uniform1f(P.u.uK, k));
+    gl.disable(gl.BLEND);
+  };
+  // the glow a look asks for, moved by the music
+  ST.glow = (W, H, g) => ST.bloom(W, H, g / 100 * (.55 + au.bass * .35 + au.kick * .6));
+
+  /* ---- the morph between two pictures (scenes, visuals): the old one leaves in organic patches whose edges burn brighter,
+     drifting and shrinking a little, while the new one is already there. MAX blending: no dim moment halfway */
+  SH.morph = [FULL_VS, HEAD + NOISE + `in vec2 v; uniform sampler2D uT; uniform float uP, uS, uAr; out vec4 o;
+void main() {
+  vec2 c = v - .5; float n = snoise(vec3(v * vec2(2.6 * uAr, 2.6), uS)) * .5 + .5;
+  float m = 1. - smoothstep(n - .2, n + .2, uP * 1.5 - .25), edge = m * (1. - m) * 4.;
+  vec2 q = .5 + c * (1. - uP * .08) + vec2(snoise(vec3(v * 2., uS + 5.)), snoise(vec3(v * 2. + 9., uS + 5.))) * uP * .04;
+  o = vec4(texture(uT, vec2(q.x, 1. - q.y)).rgb * (m + edge * .7), 1.);
+}`];
+  ST.morph = (t, p, W, H, seed) => {
+    const P = use('morph'); full(P); tex(0, t, P, 'uT');
+    gl.uniform1f(P.u.uP, p); gl.uniform1f(P.u.uS, seed); gl.uniform1f(P.u.uAr, W / H);
+    gl.enable(gl.BLEND); gl.blendEquation(gl.MAX); tri(); gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND);
+  };
+
+  const looks = ST.looks = {}, fx = ST.fx = {};
+  const GLOW = def => ['glow', 'Glow', 'range', def, 0, 100, '%'];
+
+  /* ---- Particles: a cloud of points on a shape that breathes with the bass, shivers with the highs; every kick sends a shock wave
+     across it and lights it up */
+  SH.part = [HEAD + NOISE + HASH + `
+uniform float uT, uN, uSize, uDeform, uReact, uKick, uBass, uHigh, uAspect, uShape, uZoom, uRes, uWave; uniform sampler2D uPal; out vec3 vC;
+void main() {
+  float i = float(gl_VertexID), n = uN; uint id = uint(gl_VertexID);
+  vec3 p;
+  if (uShape < .5) { float y = 1. - 2. * (i + .5) / n, r = sqrt(1. - y * y), a = i * 2.39996323; p = vec3(cos(a) * r, y, sin(a) * r); }
+  else if (uShape < 1.5) { float a = rnd(id) * 6.2832, b = rnd(id + 7u) * 6.2832; p = vec3((.75 + .3 * cos(b)) * cos(a), .3 * sin(b), (.75 + .3 * cos(b)) * sin(a)); }
+  else if (uShape < 2.5) { vec3 q = vec3(rnd(id), rnd(id + 3u), rnd(id + 5u)) * 2. - 1.; float f = floor(rnd(id + 9u) * 3.); if (f < 1.) q.x = sign(q.x); else if (f < 2.) q.y = sign(q.y); else q.z = sign(q.z); p = q * .7; }
+  else if (uShape < 3.5) { float k = floor(rnd(id) * 7.), a = rnd(id + 2u) * 6.2832; p = vec3(cos(a), (k - 3.) * .22, sin(a)) * (1. - abs(k - 3.) * .09); }
+  else { float a = rnd(id) * 6.2832, r = pow(rnd(id + 4u), .5) * 1.25, arm = floor(rnd(id + 8u) * 3.); a = arm * 2.094 + r * 2.6 + rnd(id + 6u) * .5; p = vec3(cos(a) * r, (rnd(id + 3u) - .5) * .12 * (1.3 - r), sin(a) * r); }
+  float t = uT * .35, d = snoise(p * 1.4 + vec3(0., 0., t)) * (uDeform + uBass * uReact * .9) + snoise(p * 4.1 + 7. + t * 2.) * .22 * uHigh * uReact;
+  // the shock wave: from the top down, fading as it goes
+  float lat = acos(clamp(normalize(p + 1e-5).y, -1., 1.)) / 3.1416, w = exp(-pow((lat - uWave * 1.5) * 8., 2.)) * exp(-uWave * 2.2) * uReact;
+  p *= 1. + d * .45 + uKick * uReact * .12 + w * .28;
+  float ca = cos(uT * .4), sa = sin(uT * .4); p.xz = mat2(ca, -sa, sa, ca) * p.xz; p.yz = mat2(.96, -.28, .28, .96) * p.yz;
+  vec3 c = p; c.z -= 3.1 / uZoom;
+  gl_Position = vec4(c.x * 2.5 / -c.z / uAspect, c.y * 2.5 / -c.z, 0., 1.);
+  float front = clamp(.6 - p.z * .45, .18, 1.), spark = step(.993 - uHigh * uReact * .02, rnd(id + uint(uT * 24.)));
+  gl_PointSize = max(1.5, uSize * uRes * (1.6 + p.z * .5) * (1. + spark));
+  vC = texture(uPal, vec2(clamp(.35 + d * .9 + p.z * .22 + w * .6, 0., 1.), .5)).rgb * front * (1. + w * 1.5 + spark * 2.);
+}`, HEAD + 'in vec3 vC; uniform float uGain; out vec4 o; void main() { vec2 c = gl_PointCoord * 2. - 1.; float m = max(0., 1. - dot(c, c)); o = vec4(vC * m * uGain, 1.); }'];
+  looks.particles = {
+    name: 'Particles', main: ['pal', 'shape', 'react', 'glow'],
+    ctl: [['pal', 'Colour', 'pal', 'ice'], ['shape', 'Shape', 'seg', 'sphere', [['sphere', 'Sphere'], ['torus', 'Torus'], ['cube', 'Cube'], ['ring', 'Rings'], ['galaxy', 'Galaxy']]],
+      ['react', 'Music reaction', 'range', 75, 0, 100, '%'], GLOW(55), ['count', 'Particles', 'range', 140, 20, 300, 'k'], ['size', 'Size', 'range', 35, 5, 100, '%'],
+      ['deform', 'Deform', 'range', 40, 0, 100, '%'], ['spin', 'Spin', 'range', 25, 0, 100, '%'], ['zoom', 'Zoom', 'range', 100, 50, 200, '%'], ['trail', 'Trails', 'range', 30, 0, 95, '%']],
+    draw(W, H, v) {
+      size(W, H); trails(W, H, v.trail / 100);
+      const n = Math.round(v.count * 1000), P = use('part');
+      full(P); tex(0, pal(v.pal), P, 'uPal');
+      const sh = { sphere: 0, torus: 1, cube: 2, ring: 3, galaxy: 4 }[v.shape] || 0;
+      gl.uniform1f(P.u.uT, au.t * (.3 + v.spin / 40)); gl.uniform1f(P.u.uN, n); gl.uniform1f(P.u.uSize, .5 + v.size / 25); gl.uniform1f(P.u.uRes, H / 1080);
+      gl.uniform1f(P.u.uDeform, v.deform / 100); gl.uniform1f(P.u.uReact, v.react / 100); gl.uniform1f(P.u.uKick, au.kick); gl.uniform1f(P.u.uBass, au.bass); gl.uniform1f(P.u.uHigh, au.high);
+      gl.uniform1f(P.u.uAspect, W / H); gl.uniform1f(P.u.uShape, sh); gl.uniform1f(P.u.uZoom, v.zoom / 100); gl.uniform1f(P.u.uWave, au.since);
+      gl.uniform1f(P.u.uGain, Math.min(1.2, 190 / Math.sqrt(n)));
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.drawArrays(gl.POINTS, 0, n); gl.disable(gl.BLEND);
+      keepTrail(W, H, v.trail / 100);
+    },
+  };
+
+  /* ---- Nebula: streaks of light flying out of a core, bent by turbulence; the kick blows them outwards and flashes the core */
+  SH.neb = [HEAD + NOISE + HASH + `
+uniform float uT, uFlow, uLen, uTurb, uKick, uBurst, uBass, uAspect, uZoom; uniform sampler2D uPal; out vec4 vC;
+void main() {
+  uint id = uint(gl_VertexID / 2); float tail = float(gl_VertexID % 2);
+  float h1 = rnd(id), h2 = rnd(id + 11u), h3 = rnd(id + 23u), z = h2 * 2. - 1., a = h3 * 6.2832;
+  vec3 dir = vec3(sqrt(1. - z * z) * cos(a), sqrt(1. - z * z) * sin(a), z);
+  float ph = fract(uFlow * (.5 + h1) + h1 * 17.), r = pow(ph, .6) * (1. + uKick * uBurst * .6);
+  vec3 p = dir * r, q = p * 1.6 + uT * .15;
+  p += vec3(snoise(q), snoise(q + 31.), snoise(q + 71.)) * uTurb * r * .55;
+  vec3 back = normalize(p + 1e-4) * uLen * (.04 + .3 * uBass + .12 * h1) * r;
+  p -= back * tail;
+  float ca = cos(uT * .05), sa = sin(uT * .05); p.xz = mat2(ca, -sa, sa, ca) * p.xz;
+  vec3 c = p; c.z -= 2.7 / uZoom;
+  gl_Position = vec4(c.x * 2.6 / -c.z / uAspect, c.y * 2.6 / -c.z, 0., 1.);
+  float fade = sin(ph * 3.1416) * (1. - tail * .85) * (1. + uKick * uBurst * (1. - r) * 1.5);
+  vC = vec4(texture(uPal, vec2(clamp(1. - r * .75 + h1 * .1, 0., 1.), .5)).rgb * fade, 1.);
+}`, HEAD + 'in vec4 vC; uniform float uGain; out vec4 o; void main() { o = vec4(vC.rgb * uGain, 1.); }'];
+  looks.nebula = {
+    name: 'Nebula', main: ['pal', 'burst', 'glow'],
+    ctl: [['pal', 'Colour', 'pal', 'nebula'], ['burst', 'Kick burst', 'range', 65, 0, 100, '%'], GLOW(25), ['count', 'Streaks', 'range', 90, 10, 250, 'k'],
+      ['length', 'Streak length', 'range', 45, 5, 100, '%'], ['turb', 'Turbulence', 'range', 40, 0, 100, '%'], ['speed', 'Speed', 'range', 35, 0, 100, '%'],
+      ['zoom', 'Zoom', 'range', 100, 50, 200, '%'], ['trail', 'Trails', 'range', 55, 0, 95, '%']],
+    draw(W, H, v) {
+      size(W, H); trails(W, H, v.trail / 100);
+      const n = Math.round(v.count * 1000), P = use('neb');
+      v._flow = (v._flow || 0) + au.dt * (.02 + v.speed / 400) * (1 + au.amp + au.kick * v.burst / 100);
+      full(P); tex(0, pal(v.pal), P, 'uPal');
+      gl.uniform1f(P.u.uT, au.t); gl.uniform1f(P.u.uFlow, v._flow); gl.uniform1f(P.u.uLen, v.length / 40); gl.uniform1f(P.u.uTurb, v.turb / 100);
+      gl.uniform1f(P.u.uKick, au.kick); gl.uniform1f(P.u.uBurst, v.burst / 100); gl.uniform1f(P.u.uBass, au.bass); gl.uniform1f(P.u.uAspect, W / H); gl.uniform1f(P.u.uZoom, v.zoom / 100);
+      gl.uniform1f(P.u.uGain, Math.min(1, 30 / Math.sqrt(n)) * (H / 1080 + .3));
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.drawArrays(gl.LINES, 0, n * 2); gl.disable(gl.BLEND);
+      keepTrail(W, H, v.trail / 100);
+    },
+  };
+
+  /* ---- media: the DJ's videos and pictures as textures. A video only uploads a frame when it has a new one */
+  const media = ST.media = { list: [], els: {} };
+  function mediaEl(m) {
+    let e = media.els[m.id];
+    if (e) return e;
+    const url = '/__media/' + encodeURIComponent(m.file); // same origin as the page: WebGL may read it
+    if (m.kind === 'video') {
+      const el = Object.assign(document.createElement('video'), { src: url, muted: true, loop: true, playsInline: true, preload: 'auto' });
+      e = { el, t: null, fresh: true, w: 0, h: 0, at: -1 };
+    } else if (m.kind === 'image') {
+      const el = new Image(); el.src = url; e = { el, t: null, fresh: true, w: 0, h: 0 }; el.onload = () => { e.fresh = true; };
+    } else return null;
+    return media.els[m.id] = e;
+  }
+  function mediaTex(m) { // the item's texture, refreshed when it has a new frame; null until it has one
+    const e = m && mediaEl(m);
+    if (!e) return null;
+    const el = e.el, ready = m.kind === 'video' ? el.readyState >= 2 : el.complete && el.naturalWidth;
+    if (!ready) return e.t ? e : null;
+    if (m.kind === 'video' && el.currentTime !== e.at) { e.at = el.currentTime; e.fresh = true; } // a new frame (playing, or stepped back)
+    if (e.fresh) {
+      e.t ||= texture(1, 1, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
+      gl.bindTexture(gl.TEXTURE_2D, e.t); unpack(); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el);
+      e.w = el.videoWidth || el.naturalWidth; e.h = el.videoHeight || el.naturalHeight; e.fresh = false;
+    }
+    return e;
+  }
+  const byId = id => media.list.find(m => m.id === id);
+
+  // a texture drawn to fill the output (cropped, never stretched), through a palette or as it is; uZ zooms in (the kick's punch)
+  SH.cover = [FULL_VS, HEAD + `in vec2 v; uniform sampler2D uT, uPal; uniform vec2 uS; uniform float uUse, uCon, uBright, uZ; out vec4 o;
+void main() { vec2 q = (v - .5) * uS / uZ + .5; vec3 c = texture(uT, q).rgb; float l = dot(c, vec3(.299, .587, .114));
+  l = clamp((l - .5) * uCon + .5, 0., 1.); vec3 m = texture(uPal, vec2(l, .5)).rgb; o = vec4(mix(c, m, uUse) * uBright, 1.); }`];
+  function cover(t, tw, th, W, H, palK, opts = {}) {
+    const P = use('cover');
+    full(P); tex(0, t, P, 'uT'); tex(1, pal(palK === 'source' ? 'mono' : palK), P, 'uPal');
+    const ra = (tw / th) / (W / H);
+    gl.uniform2f(P.u.uS, ra > 1 ? 1 / ra : 1, ra > 1 ? 1 : ra);
+    gl.uniform1f(P.u.uUse, palK === 'source' ? 0 : 1); gl.uniform1f(P.u.uCon, opts.con || 1); gl.uniform1f(P.u.uBright, opts.bright ?? 1); gl.uniform1f(P.u.uZ, opts.zoom || 1);
+    gl.disable(gl.BLEND); tri();
+  }
+
+  /* ---- Video: the DJ's clips, driven by the music. Louder plays faster; the kick punches in; on the beats it can jump, run
+     backwards, change clip */
+  const vid = { cur: null, dir: 1, lastBeat: 0, clipIdx: 0 };
+  looks.video = {
+    name: 'Video', main: ['clip', 'pal', 'react', 'jump'],
+    ctl: [['clip', 'Clip', 'media', '*', 'video'], ['pal', 'Colour', 'pal', 'source', true], ['react', 'Music drives speed', 'range', 60, 0, 100, '%'],
+      ['jump', 'Jump on', 'seg', 'bar', [['off', 'Off'], ['beat', 'Beat'], ['bar', 'Bar'], ['phrase', '4 bars']]], ['speed', 'Speed', 'range', 100, 10, 300, '%'],
+      ['punch', 'Kick punch', 'range', 40, 0, 100, '%'], ['reverse', 'Backwards', 'range', 25, 0, 100, '%'],
+      ['change', 'Next clip', 'seg', 'off', [['off', 'Off'], ['8', '8 bars'], ['16', '16 bars'], ['32', '32 bars']]], GLOW(20)],
+    hint: v => !media.list.some(m => m.kind === 'video') ? 'Add a video: the clips play with the music' : '',
+    draw(W, H, v) {
+      size(W, H);
+      const clips = media.list.filter(m => m.kind === 'video'), cycle = v.clip === '*' || +v.change;
+      if (vid.base !== v.clip) { vid.base = v.clip; vid.clipIdx = Math.max(0, clips.findIndex(c => c.id === v.clip)); }
+      let m = cycle ? clips[vid.clipIdx % Math.max(1, clips.length)] : byId(v.clip) || clips[0];
+      // beats: jumps, a bar played backwards now and then, the next clip every few bars
+      if (au.beat !== vid.lastBeat) {
+        vid.lastBeat = au.beat;
+        const b = au.beat, every = { beat: 1, bar: 4, phrase: 16 }[v.jump], ch = v.clip === '*' && !+v.change ? 16 : +v.change;
+        if (ch && b % (ch * 4) === 0 && clips.length > 1) m = clips[++vid.clipIdx % clips.length];
+        const e = m && media.els[m.id];
+        if (e && every && b % every === 0 && e.el.duration) e.el.currentTime = Math.random() * e.el.duration;
+        if (b % 4 === 0) vid.dir = Math.random() < v.reverse / 100 ? -1 : 1;
+      }
+      if (vid.cur && vid.cur !== m?.id) media.els[vid.cur]?.el.pause();
+      vid.cur = m?.id;
+      const e = m && mediaTex(m);
+      if (!e) { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); return; }
+      const el = e.el, rate = Math.max(.1, Math.min(4, v.speed / 100 * (1 + v.react / 100 * (au.amp * 1.6 + au.kick * .6 - .6))));
+      if (vid.dir < 0) { // backwards: <video> can't play in reverse, so it steps back frame by frame
+        if (!el.paused) el.pause();
+        if (!el.seeking && el.duration) el.currentTime = (el.currentTime - au.dt * rate + el.duration) % el.duration;
+      } else {
+        if (Math.abs(el.playbackRate - rate) > .02) el.playbackRate = rate;
+        if (el.paused) el.play().catch(() => { });
+      }
+      const k = au.kick * v.punch / 100;
+      cover(e.t, e.w, e.h, W, H, v.pal, { zoom: 1 + k * .08, bright: 1 + k * .35 });
+    },
+    stop() { if (vid.cur) media.els[vid.cur]?.el.pause(); },
+  };
+
+  /* ---- Mosaic: the source cut into blocks, each one treated differently (inverted, posterised, as lines, shifted…); the blocks
+     change with the beats and flash on the kick. The source is a picture or video of the DJ's, or the Chladni plate */
+  const mos = { rects: new Float32Array(48 * 4), fx: new Float32Array(48), n: 0, beat: -1, seed: 1 };
+  const rand = () => (mos.seed = (mos.seed * 16807) % 2147483647) / 2147483647;
+  function shuffle(v) { // cut the frame into blocks: split the biggest pieces until there are enough, keep some as tiles
+    let parts = [[0, 0, 1, 1]];
+    const want = 4 + Math.round(v.tiles / 100 * 40);
+    while (parts.length < want) {
+      parts.sort((a, b) => b[2] * b[3] - a[2] * a[3]);
+      const [x, y, w, h] = parts.shift(), k = .25 + rand() * .5;
+      if (w > h) parts.push([x, y, w * k, h], [x + w * k, y, w * (1 - k), h]); else parts.push([x, y, w, h * k], [x, y + h * k, w, h * (1 - k)]);
+    }
+    mos.n = 0;
+    for (const p of parts) if (rand() < .35 + v.glitch / 160 && mos.n < 48) { mos.rects.set(p, mos.n * 4); mos.fx[mos.n++] = 1 + Math.floor(rand() * 7); }
+  }
+  SH.mos = [FULL_VS, HEAD + `in vec2 v; uniform sampler2D uT; uniform vec4 uR[48]; uniform float uF[48]; uniform int uN; uniform vec2 uPx; uniform float uT0, uG, uFl; out vec4 o;
+vec3 at(vec2 q) { return texture(uT, vec2(q.x, 1. - q.y)).rgb; }
+void main() {
+  vec2 q = v; float f = 0.; vec4 r = vec4(0.);
+  for (int i = 0; i < 48; i++) { if (i >= uN) break; vec4 b = uR[i]; if (q.x >= b.x && q.y >= b.y && q.x < b.x + b.z && q.y < b.y + b.w) { f = uF[i]; r = b; } }
+  vec3 c = at(q), l = vec3(dot(c, vec3(.299, .587, .114)));
+  if (f == 1.) c = 1. - c;                                                     // inverted
+  else if (f == 2.) c = floor(c * 3.) / 3. + .5 * sin(vec3(0., 2., 4.) + l.r * 9. + uT0);   // posterised, colours cycling
+  else if (f == 3.) c = vec3(step(.45, l.r));                                   // black and white
+  else if (f == 4.) c = vec3(at(q + vec2(uG * .02, 0.)).r, c.g, at(q - vec2(uG * .02, 0.)).b); // RGB split
+  else if (f == 5.) { vec2 s = vec2(.02 + .03 * uG); c = at((floor(q / s) + .5) * s); }        // big pixels
+  else if (f == 6.) c = at(r.xy + fract((q - r.xy) / r.zw + vec2(.5, .0)) * r.zw);   // the block's own picture, shifted
+  else if (f == 7.) { float e = length(vec2(dot(at(q + vec2(uPx.x, 0.)) - at(q - vec2(uPx.x, 0.)), vec3(1.)), dot(at(q + vec2(0., uPx.y)) - at(q - vec2(0., uPx.y)), vec3(1.)))); c = vec3(smoothstep(.1, .5, e)); } // lines
+  if (f > 0.) { c += uFl * .35 * step(.5, fract(f * .37 + uT0 * 3.1)); vec2 d = min(q - r.xy, r.xy + r.zw - q) / uPx; if (min(d.x, d.y) < 1.5) c = mix(c, vec3(1.), .5 + uFl * .5); }  // kick flash, block edges
+  o = vec4(c, 1.);
+}`];
+  looks.mosaic = {
+    name: 'Mosaic', main: ['src', 'pal', 'glitch', 'every'],
+    ctl: [['src', 'Source', 'media', 'plate', 'visual'], ['pal', 'Colour', 'pal', 'source', true], ['glitch', 'Glitch', 'range', 60, 0, 100, '%'],
+      ['every', 'Change on', 'seg', 'beat', [['beat', 'Beat'], ['bar', 'Bar'], ['phrase', '4 bars']]], ['tiles', 'Blocks', 'range', 50, 0, 100, '%'], GLOW(25)],
+    draw(W, H, v) {
+      const m = byId(v.src), e = m && mediaTex(m);
+      if (e && m.kind === 'video' && e.el.paused) e.el.play().catch(() => { });
+      let src;
+      if (e) { size(W, H); cover(e.t, e.w, e.h, W, H, v.pal); src = grab('mosaic', W, H); }
+      else { ST.plate(W, H); src = grab('mosaic', W, H); } // the plate underneath, as the source
+      const every = { beat: 1, bar: 4, phrase: 16 }[v.every] || 1;
+      if (mos.beat < 0 || (au.beat !== mos.beat && au.beat % every === 0)) { mos.beat = au.beat; shuffle(v); }
+      const P = use('mos');
+      size(W, H); full(P); tex(0, src, P, 'uT');
+      gl.uniform4fv(P.u['uR[0]'], mos.rects); gl.uniform1fv(P.u['uF[0]'], mos.fx); gl.uniform1i(P.u.uN, mos.n);
+      gl.uniform2f(P.u.uPx, 1 / W, 1 / H); gl.uniform1f(P.u.uT0, au.t); gl.uniform1f(P.u.uG, v.glitch / 100 * (1 + au.kick)); gl.uniform1f(P.u.uFl, au.kick * v.glitch / 100);
+      gl.disable(gl.BLEND); tri();
+    },
+    needsPlate: v => !byId(v.src),
+  };
+
+  /* ---- 3D: a shape (or the DJ's own GLB model) turning in space, breathing with the bass; every kick sends a ripple through it.
+     three.js draws it into the same WebGL context, so it goes out like everything else */
+  let T = null, R3 = null, loading = null;
+  const d3 = { key: '', obj: null, mixer: null, mats: [], uni: { uT: { value: 0 }, uDef: { value: 0 }, uRip: { value: 0 }, uWave: { value: 9 } }, models: {} };
+  async function three() {
+    if (T || loading) return loading;
+    if (!document.querySelector('script[type=importmap]')) document.head.append(Object.assign(document.createElement('script'), { type: 'importmap', textContent: JSON.stringify({ imports: { three: '/__three/build/three.module.js', 'three/addons/': '/__three/examples/jsm/' } }) }));
+    return loading = (async () => {
+      T = await import('three');
+      d3.GLTF = (await import('three/addons/loaders/GLTFLoader.js')).GLTFLoader;
+      d3.clone = (await import('three/addons/utils/SkeletonUtils.js')).clone; // a rigged model keeps its bones
+      R3 = new T.WebGLRenderer({ canvas: glc, context: gl, antialias: false });
+      R3.autoClear = true; R3.setPixelRatio(1); R3.outputColorSpace = T.SRGBColorSpace;
+      d3.scene = new T.Scene(); d3.cam = new T.PerspectiveCamera(40, 16 / 9, .05, 100); d3.cam.position.set(0, 0, 3);
+      d3.hemi = new T.HemisphereLight(0xffffff, 0x000000, 1.2); d3.sun = new T.DirectionalLight(0xffffff, 2.2); d3.sun.position.set(2, 3, 4);
+      d3.scene.add(d3.hemi, d3.sun);
+      d3.group = new T.Group(); d3.scene.add(d3.group);
+      // every kind of material compiled now, not in the middle of the set
+      const g = new T.IcosahedronGeometry(1, 2), probe = new T.Group();
+      for (const mode of ['wire', 'points', 'solid', 'facets']) probe.add(mode === 'points' ? new T.Points(g, material(mode, 'ice')) : new T.Mesh(g, material(mode, 'ice')));
+      d3.scene.add(probe); R3.resetState(); R3.compile(d3.scene, d3.cam); R3.resetState(); d3.scene.remove(probe);
+      d3.warm = d3.mats; d3.mats = []; // kept, never disposed: they hold the compiled programs, which the real shapes then share
+    })();
+  }
+  // every material gets the same displacement: the surface is pushed along its normals by noise that follows the bass, plus the kick's ripple
+  function deform(mat) {
+    mat.customProgramCacheKey = () => 'vybra-deform'; // one program per kind of material, compiled once
+    mat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, d3.uni);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT, uDef, uRip, uWave;\n' + NOISE)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+transformed += normal * (snoise(position * 1.6 + vec3(0., 0., uT)) * uDef + sin(position.y * 9. - uWave * 16.) * exp(-uWave * 3.5) * uRip);`);
+    };
+    d3.mats.push(mat); return mat;
+  }
+  function material(mode, palK, original) {
+    const [r, g, b] = palRGB(palK, .85), col = new T.Color(r, g, b);
+    if (mode === 'wire') return deform(new T.MeshBasicMaterial({ color: col, wireframe: true, transparent: true, opacity: .95, blending: T.AdditiveBlending, depthWrite: false }));
+    if (mode === 'points') return deform(new T.PointsMaterial({ color: col, size: .014, sizeAttenuation: true, transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
+    if (mode === 'original' && original) { const m = original.clone(); return deform(m); }
+    return deform(new T.MeshStandardMaterial({ color: col, roughness: .35, metalness: .6, emissive: new T.Color(...palRGB(palK, .3)), flatShading: mode === 'facets' }));
+  }
+  // the shapes are built once and kept (a detailed sphere takes ~25 ms to build): switching back and forth costs nothing
+  const GEO = { sphere: () => new T.IcosahedronGeometry(1, 32), knot: () => new T.TorusKnotGeometry(.62, .2, 300, 40), torus: () => new T.TorusGeometry(.75, .3, 72, 160),
+    cube: () => new T.BoxGeometry(1.25, 1.25, 1.25, 32, 32, 32), ico: () => new T.IcosahedronGeometry(1, 1) };
+  const shapeGeo = k => { const g = d3.geo[k] ||= GEO[k](); g.userData.keep = true; return g; };
+  d3.geo = {};
+  // built and sent to the GPU ahead (into a 4-pixel target, never seen), one shape per quiet moment
+  ST.warm3d = () => Object.keys(GEO).map(k => () => {
+    const g = shapeGeo(k), rt = d3.rt ||= new T.WebGLRenderTarget(4, 4), sc = new T.Scene();
+    sc.add(new T.Mesh(g, d3.warm[2]), new T.Points(g, d3.warm[1]), new T.Mesh(g, d3.warm[0]));
+    R3.resetState(); R3.setRenderTarget(rt); R3.render(sc, d3.cam); R3.setRenderTarget(null); R3.resetState(); size(glc.width, glc.height);
+  });
+  function build(v) { // the object for these settings: a primitive or a model, in the chosen look
+    for (const m of d3.mats) m.dispose(); d3.mats = [];
+    if (d3.obj) { d3.group.remove(d3.obj); d3.obj.traverse(o => o.geometry && !o.userData.keep && !o.geometry.userData.keep && o.geometry.dispose()); }
+    d3.mixer = null;
+    if (GEO[v.shape]) {
+      const g = shapeGeo(v.shape), mode = v.look === 'original' ? 'solid' : v.look;
+      d3.obj = mode === 'points' ? new T.Points(g, material('points', v.pal)) : new T.Mesh(g, material(mode, v.pal));
+    } else {
+      const src = d3.models[v.shape];
+      if (!src) return false;
+      d3.obj = d3.clone(src.scene);
+      d3.obj.traverse(o => {
+        if (!o.isMesh) return;
+        o.userData.keep = true; // the model's geometry belongs to the cached model
+        if (v.look === 'points') { const p = new T.Points(o.geometry, material('points', v.pal)); p.position.copy(o.position); p.quaternion.copy(o.quaternion); p.scale.copy(o.scale); o.parent.add(p); o.visible = false; }
+        else o.material = Array.isArray(o.material) ? o.material.map(m => material(v.look, v.pal, m)) : material(v.look, v.pal, o.material);
+      });
+      const box = new T.Box3().setFromObject(d3.obj), c = box.getCenter(new T.Vector3()), s = 1.9 / Math.max(...box.getSize(new T.Vector3()).toArray(), 1e-6);
+      d3.obj.position.sub(c.multiplyScalar(s)); d3.obj.scale.multiplyScalar(s);
+      if (src.animations.length) { d3.mixer = new T.AnimationMixer(d3.obj); d3.mixer.clipAction(src.animations[0]).play(); }
+    }
+    d3.group.add(d3.obj); return true;
+  }
+  // GLB and glTF, OBJ (with its .mtl), FBX: each loader gives { scene, animations }; the folder's other files load by their relative paths
+  async function loadModel(id) {
+    const m = byId(id);
+    if (!m || d3.models[id] !== undefined) return;
+    d3.models[id] = null;
+    const url = '/__media/' + m.file.split('/').map(encodeURIComponent).join('/'), dir = url.slice(0, url.lastIndexOf('/') + 1), ext = m.file.split('.').pop().toLowerCase();
+    const done = (scene, animations = []) => { d3.models[id] = { scene, animations }; d3.key = ''; };
+    try {
+      if (ext === 'glb' || ext === 'gltf') { const g = await new d3.GLTF().loadAsync(url); done(g.scene, g.animations); }
+      else if (ext === 'fbx') { const { FBXLoader } = await import('three/addons/loaders/FBXLoader.js'); const o = await new FBXLoader().loadAsync(url); done(o, o.animations); }
+      else if (ext === 'obj') {
+        const [{ OBJLoader }, { MTLLoader }] = await Promise.all([import('three/addons/loaders/OBJLoader.js'), import('three/addons/loaders/MTLLoader.js')]);
+        const text = await (await fetch(url)).text(), lib = /^mtllib\s+(.+?)\s*$/m.exec(text)?.[1], ol = new OBJLoader();
+        if (lib) try { const mats = await new MTLLoader().setPath(dir).loadAsync(lib); mats.preload(); ol.setMaterials(mats); } catch (e) { console.warn('OBJ materials not loaded:', e.message); }
+        done(ol.parse(text));
+      } else throw new Error('not a 3D model: ' + m.file);
+    } catch (e) { console.warn('Model not loaded:', e.message); d3.models[id] = false; }
+  }
+  looks.shape3d = {
+    name: '3D', main: ['shape', 'look', 'pal', 'react'],
+    ctl: [['shape', 'Shape', 'media', 'knot', 'model'], ['look', 'Look', 'seg', 'wire', [['wire', 'Wire'], ['points', 'Points'], ['solid', 'Solid'], ['facets', 'Facets'], ['original', 'Model']]],
+      ['pal', 'Colour', 'pal', 'ice'], ['react', 'Music reaction', 'range', 70, 0, 100, '%'], GLOW(45), ['deform', 'Deform', 'range', 30, 0, 100, '%'],
+      ['spin', 'Spin', 'range', 30, 0, 100, '%'], ['zoom', 'Zoom', 'range', 100, 50, 200, '%']],
+    draw(W, H, v) {
+      if (!R3 || !d3.scene) { three(); size(W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); return; }
+      if (byId(v.shape)) loadModel(v.shape);
+      const key = [v.shape, v.look, v.pal, d3.models[v.shape] ? 1 : 0].join();
+      if (key !== d3.key && build(v)) d3.key = key;
+      const r = v.react / 100;
+      d3.uni.uT.value = au.t * .5; d3.uni.uDef.value = (v.deform / 100) * .06 + au.bass * r * .05; // the shape stays recognisable
+      d3.uni.uRip.value = .06 * r; d3.uni.uWave.value = au.since;
+      d3.group.scale.setScalar(1 + au.kick * r * .1);
+      d3.group.rotation.y += au.dt * (.1 + v.spin / 60) * (1 + au.mid * .5 + au.kick * r); d3.group.rotation.x = Math.sin(au.t * .21) * .35;
+      d3.mixer?.update(au.dt * (.6 + au.amp));
+      d3.cam.aspect = W / H; d3.cam.position.z = 3 / (v.zoom / 100); d3.cam.updateProjectionMatrix();
+      d3.hemi.color.setRGB(...palRGB(v.pal, .9)); d3.hemi.groundColor.setRGB(...palRGB(v.pal, .15));
+      R3.resetState(); R3.setSize(W, H, false); R3.setClearColor(0x000000, 1); R3.render(d3.scene, d3.cam); R3.resetState();
+      size(W, H);
+    },
+  };
+  ST.models = () => ({ list: [['sphere', 'Sphere'], ['knot', 'Knot'], ['torus', 'Torus'], ['cube', 'Cube'], ['ico', 'Crystal']] });
+
+  /* ---- FX, on whatever the visual drew. Each takes the picture so far and draws over it, moved by the music */
+  const fxDef = (name, body) => { SH['fx-' + name] = [FULL_VS, HEAD + `in vec2 v; uniform sampler2D uT, uAtlas; uniform vec2 uRes; uniform float uTime, uKick, uBass, uA, uB, uC; out vec4 o;
+vec3 at(vec2 q) { return texture(uT, vec2(q.x, 1. - q.y)).rgb; }
+void main() { ${body} }`]; };
+  function pass(name, W, H, set) {
+    const src = grab('fx', W, H), P = use('fx-' + name);
+    size(W, H); full(P); tex(0, src, P, 'uT');
+    gl.uniform2f(P.u.uRes, W, H); gl.uniform1f(P.u.uTime, au.t); gl.uniform1f(P.u.uKick, au.kick); gl.uniform1f(P.u.uBass, au.bass); set(P);
+    gl.disable(gl.BLEND); tri();
+  }
+  const REACT = def => ['react', 'Music reaction', 'range', def, 0, 100, '%'];
+  // the mirror's axis sways with the music and the picture punches in on the kick
+  fxDef('mirror', `vec2 q = .5 + (v - .5) / (1. + uKick * uB * .1); vec2 m = .5 + vec2(sin(uTime * .37), cos(uTime * .29)) * .07 * uB * (.4 + uBass);
+  if (uA != 1.) q.x = m.x - abs(q.x - m.x); if (uA != 0.) q.y = m.y - abs(q.y - m.y); o = vec4(at(clamp(q, 0., 1.)), 1.);`);
+  fx.mirror = {
+    name: 'Mirror', ctl: [['mode', 'Mirror', 'seg', 'lr', [['lr', 'Left ↔ right'], ['tb', 'Top ↕ bottom'], ['quad', 'Four ways']]], REACT(50)],
+    draw(W, H, v) { pass('mirror', W, H, P => { gl.uniform1f(P.u.uA, { lr: 0, tb: 1, quad: 2 }[v.mode] ?? 0); gl.uniform1f(P.u.uB, v.react / 100); }); },
+  };
+  // a kaleidoscope: it turns (faster on the kick), breathes with the bass and twists on the kick
+  fxDef('radial', `vec2 p = (v - .5) * vec2(uRes.x / uRes.y, 1.); float r = length(p) * (1. - uBass * uC * .18), a = atan(p.y, p.x) + uB + r * uKick * uC * 1.4, s = 6.28318 / uA;
+  a = mod(a, s); a = min(a, s - a); vec2 q = vec2(cos(a), sin(a)) * r; o = vec4(at(q / vec2(uRes.x / uRes.y, 1.) + .5), 1.);`);
+  fx.radial = {
+    name: 'Radial mirror', ctl: [['seg', 'Segments', 'range', 6, 2, 16, ''], ['spin', 'Spin', 'range', 20, 0, 100, '%'], REACT(60)],
+    draw(W, H, v) {
+      v._a = (v._a || 0) + au.dt * v.spin / 100 * (.3 + au.kick * (1 + v.react / 50));
+      pass('radial', W, H, P => { gl.uniform1f(P.u.uA, Math.round(v.seg)); gl.uniform1f(P.u.uB, v._a); gl.uniform1f(P.u.uC, v.react / 100); });
+    },
+  };
+  // characters for light: the brightest of nine samples per cell (thin lines don't slip through); the kick makes them denser and brighter
+  fxDef('ascii', `vec2 cell = vec2(uA * .62, uA) * (uRes.y / 1080.), px = v * uRes, c0 = (floor(px / cell) + .5) * cell; vec3 c = vec3(0.);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) c = max(c, at((c0 + vec2(i, j) * cell * .33) / uRes));
+  float l = clamp(sqrt(dot(c, vec3(.299, .587, .114))) * (1.1 + uKick * uC * .5) + uKick * uC * .12, 0., .999), g = floor(l * 11.); vec2 f = fract(px / cell);
+  float m = texture(uAtlas, vec2((g + .18 + f.x * .64) / 11., f.y)).r;
+  vec3 col = uB == 0. ? c / max(.25, max(c.r, max(c.g, c.b))) : uB == 1. ? vec3(1.) : vec3(.35, 1., .45); o = vec4(col * m * (1. + uKick * uC * .6), 1.);`);
+  let atlas = null;
+  fx.ascii = {
+    name: 'ASCII', ctl: [['cell', 'Character size', 'range', 12, 6, 40, 'px'], ['color', 'Colour', 'seg', 'source', [['source', 'Picture'], ['mono', 'White'], ['green', 'Terminal']]], REACT(60)],
+    draw(W, H, v) {
+      if (!atlas) { // the characters, from light to dense, drawn once
+        const RAMP = ' .:-=+*o#%@', c = document.createElement('canvas'), x = c.getContext('2d'); c.width = 64 * RAMP.length; c.height = 64;
+        x.fillStyle = '#000'; x.fillRect(0, 0, c.width, 64); x.fillStyle = '#fff'; x.font = '600 56px "Familjen Grotesk", monospace'; x.textAlign = 'center'; x.textBaseline = 'middle';
+        [...RAMP].forEach((ch, i) => x.fillText(ch, i * 64 + 32, 34));
+        atlas = texture(c.width, 64, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, c.width, 64, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      }
+      pass('ascii', W, H, P => { gl.uniform1f(P.u.uA, v.cell); gl.uniform1f(P.u.uB, { source: 0, mono: 1, green: 2 }[v.color] ?? 0); gl.uniform1f(P.u.uC, v.react / 100); tex(1, atlas, P, 'uAtlas'); });
+    },
+  };
+
+  /* ---- Blob tracking: the bright shapes in the picture, found and boxed, labelled with their place and joined by lines. The page only
+     snapshots the picture (createImageBitmap: a GPU copy that doesn't wait); a worker shrinks it to 160×90, reads it and finds the
+     blobs, and the boxes follow a frame or two later. Reading pixels on the page's own thread cost up to 5 ms */
+  const FINDER = `const BW = 160, BH = 90, lab = new Int32Array(BW * BH), par = new Int32Array(BW * BH); let c, x;
+onmessage = ({ data: { b, th, max } }) => {
+  if (!x) { c = new OffscreenCanvas(BW, BH); x = c.getContext('2d', { alpha: false, willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.filter = 'blur(1.5px)'; }
+  x.drawImage(b, 0, 0, BW, BH); b.close(); // averaged and softened: thin lines and dots join into shapes instead of specks
+  const px = x.getImageData(0, 0, BW, BH).data, find = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
+  let n = 0, top = 1;
+  for (let q = 0; q < px.length; q += 4) top = Math.max(top, px[q] * .299 + px[q + 1] * .587 + px[q + 2] * .114);
+  th *= top / 255; // relative to the brightest spot: a dim picture still has blobs
+  for (let y = 0; y < BH; y++) for (let X = 0; X < BW; X++) {
+    const i = y * BW + X, q = i * 4;
+    if (px[q] * .299 + px[q + 1] * .587 + px[q + 2] * .114 < th) { lab[i] = -1; continue; }
+    const l = X > 0 ? lab[i - 1] : -1, u = y > 0 ? lab[i - BW] : -1;
+    if (l < 0 && u < 0) { lab[i] = n; par[n] = n; n++; }
+    else if (l >= 0 && u >= 0) { const a = find(l), c = find(u); lab[i] = Math.min(a, c); par[Math.max(a, c)] = Math.min(a, c); }
+    else lab[i] = l >= 0 ? l : u;
+  }
+  const box = new Map();
+  for (let i = 0; i < BW * BH; i++) {
+    if (lab[i] < 0) continue;
+    const r = find(lab[i]), X = i % BW, y = (i / BW) | 0;
+    let k = box.get(r); if (!k) box.set(r, k = [X, y, X, y, 0]);
+    if (X < k[0]) k[0] = X; if (y < k[1]) k[1] = y; if (X > k[2]) k[2] = X; if (y > k[3]) k[3] = y; k[4]++;
+  }
+  // x0 y0 x1 y1 in 0–1 with GL's y going up
+  postMessage([...box.values()].filter(k => k[4] >= 6).sort((a, c) => c[4] - a[4]).slice(0, max).map(k => [k[0] / BW, 1 - (k[3] + 1) / BH, (k[2] + 1) / BW, 1 - k[1] / BH]));
+};`;
+  const blobs = { worker: null, busy: false, list: [], shown: [] };
+  SH.line = [HEAD + 'in vec2 aPos; uniform vec2 uOff; void main() { gl_Position = vec4(aPos + uOff, 0., 1.); }', HEAD + 'uniform vec3 uC; out vec4 o; void main() { o = vec4(uC, 1.); }'];
+  SH.label = [FULL_VS, HEAD + 'in vec2 v; uniform sampler2D uT; out vec4 o; void main() { o = texture(uT, v); }'];
+  let lineVao = null, lineBuf = null;
+  const lines = new Float32Array(16384), lab = { c: null, x: null, t: null, w: 0, h: 0 };
+  const COLS = { white: [[1, 1, 1], '#fff'], acid: [[.83, 1, .23], '#d4ff3b'], red: [[1, .23, .19], '#ff3b30'] };
+  function labels(W, H, boxes, css) { // the boxes' numbers and places, as text: drawn on a 2D canvas at half size, laid over the picture
+    const w = W >> 1, h = H >> 1;
+    if (!lab.c) { lab.c = document.createElement('canvas'); lab.x = lab.c.getContext('2d'); }
+    if (lab.w !== w || lab.h !== h) { lab.c.width = lab.w = w; lab.c.height = lab.h = h; if (lab.t) gl.deleteTexture(lab.t); lab.t = texture(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR); }
+    const x = lab.x, fs = Math.max(9, Math.round(h / 62));
+    x.clearRect(0, 0, w, h); x.font = `500 ${fs}px "Familjen Grotesk", monospace`; x.fillStyle = css; x.textBaseline = 'bottom';
+    boxes.forEach(([x0, , , y1], i) => x.fillText(`${String(i + 1).padStart(2, '0')}  ${x0.toFixed(3)}  ${y1.toFixed(3)}`, x0 * w, (1 - y1) * h - 3));
+    gl.bindTexture(gl.TEXTURE_2D, lab.t); unpack(); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, lab.c);
+    const P = use('label'); size(W, H); full(P); tex(0, lab.t, P, 'uT');
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); tri(); gl.disable(gl.BLEND);
+  }
+  fx.blobs = {
+    name: 'Blob tracking', ctl: [['th', 'Threshold', 'range', 55, 5, 95, '%'], ['max', 'Blobs', 'range', 12, 1, 30, ''],
+      ['links', 'Lines', 'seg', 'chain', [['none', 'None'], ['chain', 'Chain'], ['web', 'Web']]], ['color', 'Colour', 'seg', 'acid', [['white', 'White'], ['acid', 'Acid'], ['red', 'Red']]],
+      ['text', 'Labels', 'seg', 'on', [['on', 'On'], ['off', 'Off']]], REACT(50)],
+    draw(W, H, v) {
+      // 1. the picture so far, to the worker (one at a time)
+      if (!blobs.worker) {
+        blobs.worker = new Worker(URL.createObjectURL(new Blob([FINDER], { type: 'text/javascript' })));
+        blobs.worker.onmessage = e => { blobs.list = e.data; blobs.busy = false; };
+        blobs.worker.onerror = e => { console.error('blob finder', e.message); blobs.busy = false; };
+      }
+      if (!blobs.busy) { blobs.busy = true; createImageBitmap(glc).then(b => blobs.worker.postMessage({ b, th: v.th / 100 * 255, max: Math.round(v.max) }, [b]), () => { blobs.busy = false; }); }
+      // 2. the boxes glide to where the blobs are now, and open up on the kick
+      blobs.shown = blobs.list.map((w, i) => { const s = blobs.shown[i]; return s ? s.map((x, k) => x + (w[k] - x) * .45) : w; });
+      const g = au.kick * v.react / 100 * .012;
+      const boxes = blobs.shown.map(([x0, y0, x1, y1]) => [x0 - g, y0 - g * W / H, x1 + g, y1 + g * W / H]);
+      // 3. lines: boxes, a cross in each centre, and the links between the centres
+      let n = 0;
+      const seg = (x0, y0, x1, y1) => { if (n + 4 <= lines.length) { lines[n++] = x0 * 2 - 1; lines[n++] = y0 * 2 - 1; lines[n++] = x1 * 2 - 1; lines[n++] = y1 * 2 - 1; } };
+      const cs = boxes.map(([x0, y0, x1, y1]) => { seg(x0, y0, x1, y0); seg(x1, y0, x1, y1); seg(x1, y1, x0, y1); seg(x0, y1, x0, y0); return [(x0 + x1) / 2, (y0 + y1) / 2]; });
+      if (v.links === 'chain') { const o = [...cs].sort((a, b) => a[0] - b[0]); for (let i = 1; i < o.length; i++) seg(...o[i - 1], ...o[i]); }
+      if (v.links === 'web') for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) if (Math.hypot(cs[i][0] - cs[j][0], cs[i][1] - cs[j][1]) < .35) seg(...cs[i], ...cs[j]);
+      for (const [x, y] of cs) { seg(x - 9 / W, y, x + 9 / W, y); seg(x, y - 9 / H, x, y + 9 / H); }
+      if (!n) return;
+      const P = use('line'), [col, css] = COLS[v.color] || COLS.white;
+      if (!lineVao) { lineVao = gl.createVertexArray(); lineBuf = gl.createBuffer(); gl.bindVertexArray(lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf); gl.bufferData(gl.ARRAY_BUFFER, lines.byteLength, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); }
+      size(W, H); gl.useProgram(P.p); gl.bindVertexArray(lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, lines, 0, n);
+      gl.uniform3fv(P.u.uC, col);
+      // WebGL draws 1-pixel lines only: twice more, a pixel aside, for lines a wall can show
+      for (const [ox, oy] of [[0, 0], [2 / W, 0], [0, 2 / H]]) { gl.uniform2f(P.u.uOff, ox, oy); gl.drawArrays(gl.LINES, 0, n / 2); }
+      gl.bindBuffer(gl.ARRAY_BUFFER, null); gl.bindVertexArray(noVao); // never leave a buffer bound: Vybra's transform feedback refuses to run
+      if (v.text === 'on') labels(W, H, boxes, css);
+    },
+  };
+
+  ST.listen = listen; ST.au = au; ST.pals = PALS; ST.palRGB = palRGB; ST.three = three;
+})();

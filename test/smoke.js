@@ -5,7 +5,7 @@ const dir = path.resolve(__dirname, '..'), data = fs.mkdtempSync(path.join(os.tm
 const exe = process.env.VYBRA_APP || dir + '/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'; // VYBRA_APP: test the packaged app
 const launch = () => _electron.launch({
   args: [...(process.env.VYBRA_APP ? [] : [dir]), '--use-fake-device-for-media-stream'], executablePath: exe,
-  env: { ...process.env, VYBRA_USER_DATA: data, VYBRA_NO_CONFIRM: '1' },
+  env: { ...process.env, VYBRA_USER_DATA: data, VYBRA_NO_CONFIRM: '1', VYBRA_LANG: 'en' },
 });
 const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v : JSON.stringify(v));
 
@@ -18,12 +18,12 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   /* the tour opens by itself the first time, walks through the controls, and once done it stays closed */
   await page.waitForFunction(() => window.__vybraTour && !document.getElementById('tour').hidden, null, { timeout: 5000 });
   const tour = [];
-  for (let i = 0; i < 12 && await page.evaluate(() => !document.getElementById('tour').hidden); i++) {
+  for (let i = 0; i < 14 && await page.evaluate(() => !document.getElementById('tour').hidden); i++) {
     tour.push(await page.evaluate(() => document.querySelector('#tourCard h2').textContent));
     await page.keyboard.press('ArrowRight'); await page.waitForTimeout(300);
   }
   step('tour', tour.join(' › '));
-  ok(tour.length === 10 && new Set(tour).size === 10 && await page.evaluate(() => document.getElementById('tour').hidden && localStorage.getItem('vybraLive.tour') === 'done'), 'tour: ten steps, then closed');
+  ok(tour.length === 12 && new Set(tour).size === 12 && await page.evaluate(() => document.getElementById('tour').hidden && localStorage.getItem('vybraLive.tour') === 'done'), 'tour: twelve steps, then closed');
   const menu = (...labels) => app.evaluate(({ Menu }, labels) => {
     let items = Menu.getApplicationMenu().items;
     for (const l of labels.slice(0, -1)) items = items.find(i => i.label === l).submenu.items;
@@ -40,7 +40,7 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   /* before the set: the panel says what to do */
   await page.waitForTimeout(1500);
   const p0 = await panel(); step('panel at launch', p0);
-  ok(/Audio input menu/.test(p0.INPUT), 'asks for the mixer input');
+  ok(/Audio input menu/.test(p0['AUDIO IN']), 'asks for the mixer input');
   ok(await page.evaluate(() => document.fonts.check('16px "Familjen Grotesk"')), 'font');
 
   /* a real external display (an LED processor, a monitor), when one is plugged in: the wall covers it and stays put.
@@ -61,14 +61,18 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   // the rest of the night runs on a preview window, the same on any Mac: the external displays are hidden from the app
   await app.evaluate(({ screen }) => { const p = screen.getPrimaryDisplay(); screen.getAllDisplays = () => [p]; });
 
-  /* the mixer input: choosing it starts listening */
-  const chosen = await menu('Audio input', { re: 'Fake Audio Input 1' });
+  /* the mixer input, chosen in the left bar: it starts listening, and the Audio input menu follows */
+  const chosen = await page.evaluate(() => [...lvInput.options].find(o => /Fake Audio Input 1/.test(o.text))?.text);
+  await page.selectOption('#lvInput', { label: chosen });
   await page.waitForTimeout(1500);
-  const p1 = await panel(); step('input chosen', p1.INPUT);
+  const p1 = await panel(), inMenu = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find(i => i.label === 'Audio input').submenu.items.find(i => i.checked)?.label);
+  step('input chosen', `${chosen}: ${p1['AUDIO IN']} (menu: ${inMenu})`);
   ok(await page.evaluate(() => S.src === 'mic'), 'choosing the input starts listening');
-  ok(p1.INPUT.includes(chosen), 'panel names the input');
+  ok(/listening/.test(p1['AUDIO IN']) && inMenu === chosen, 'panel says it listens, the menu shows the same input');
 
   /* the wall */
+  const tally = () => page.evaluate(() => !lvAir.classList.contains('off'));
+  ok(!(await tally()), 'no LIVE tally before going on air');
   const [wall] = await Promise.all([app.waitForEvent('window'), page.click('#lvWall')]);
   await page.waitForTimeout(800);
   const p2 = await panel(); step('wall on', p2.OUTPUT);
@@ -82,13 +86,13 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   const rect = await page.evaluate(() => { const g = grains(); let s = 0, n = 0; for (let i = 0; i < g.length; i += 20) { s += A[Math.round(g[i + 1] * 511) * 512 + Math.round(g[i] * 511)]; n++; } let u = 0; for (const v of A) u += v; return { aspect: RA, onLines: +(s / n).toFixed(3), uniform: +(u / A.length).toFixed(3) }; });
   await glCheck('wide plate');
   step('wide plate', rect); ok(rect.aspect > 3 && rect.onLines < rect.uniform * .4, 'grains on the nodal lines of the wide plate');
-  step('panel input, test tone', (await panel()).INPUT);
+  step('panel input, test tone', (await panel())['AUDIO IN']);
   await wall.screenshot({ path: path.join(os.tmpdir(), 'vybra-wall.png') });
 
   /* Link: a real peer at 128 BPM; the sand jumps on its beats */
   const peer = new (require('abletonlink'))(); peer.enable(); await page.waitForTimeout(1500); peer.bpm = 128; peer.startUpdate(20);
   await page.waitForTimeout(2500);
-  step('panel link', (await panel()).LINK);
+  step('panel link', (await panel()).BEAT);
   const ks = await page.evaluate(() => new Promise(r => { const t0 = performance.now(), hits = []; let prev = 0; const f = () => { if (kick > prev + .3) hits.push(Math.round(performance.now() - t0)); prev = kick; performance.now() - t0 < 2000 ? requestAnimationFrame(f) : r(hits); }; requestAnimationFrame(f); }));
   step('kicks (ms, ~469 apart)', ks); ok(ks.length >= 3 && ks.every((t, i) => !i || Math.abs(t - ks[i - 1] - 469) < 40), 'Link beats');
   // with Link, a scene is a cue: it waits for the next beat
@@ -131,28 +135,44 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   ok(fps >= 50, 'Syphon at frame rate'); ok(Math.abs(last.width / last.height - 3.5) < .1 && last.width * last.height <= 1920 * 1080, 'Syphon: wall proportions, at most 1080p pixels');
   ok(sy.upright > .8 && sy.upright > sy.mirrored, 'Syphon right side up'); ok(ft.slow <= 2, 'no slow frames');
   ok(/sending/.test((await panel()).OUTPUT), 'panel shows Syphon sending');
+  ok(await tally(), 'LIVE tally on: Syphon has a client');
 
   /* blackout: fades every output to black and back */
   const before = await lum(wall);
   await menu('Live', 'Blackout'); await page.waitForTimeout(900);
   const dark = await lum(wall), syDark = rowsOf(last.buffer, last.width, last.height).reduce((a, b) => a + b);
   step('blackout', { before, dark, syphon: syDark, panel: (await panel()).OUTPUT });
-  ok(dark < 1 && before > 5, 'wall goes black'); ok(syDark < 50, 'Syphon goes black'); ok(/BLACKOUT/.test((await panel()).OUTPUT), 'panel says blackout');
+  ok(!(await tally()), 'no LIVE tally during blackout'); ok(dark < 1 && before > 5, 'wall goes black'); ok(syDark < 50, 'Syphon goes black'); ok(/BLACKOUT/.test((await panel()).OUTPUT), 'panel says blackout');
   await glCheck('blackout');
   await page.click('#lvBlack'); await page.waitForTimeout(900);
   ok(await lum(wall) > 5 && !(await checked('Blackout')), 'blackout off brings the picture back');
 
   /* scenes: a key recalls one at once (no Link peers now); Save stores the look on screen; a colour never leaves the plate view */
   await page.waitForTimeout(1500); // the Link session has noticed the peer is gone
-  await page.keyboard.press('4'); await page.waitForTimeout(300);
+  // a scene morphs: the faders glide (halfway after 0.8 s), colour and shape dissolve; all of it in place after 1.6 s
+  const soft0 = await page.evaluate(() => S.soft);
+  await page.keyboard.press('4'); await page.waitForTimeout(800);
+  const mid = await page.evaluate(() => S.soft);
+  await page.waitForTimeout(1200);
   const s4 = await page.evaluate(() => ({ map: S.map, shape: S.shape, soft: S.soft, on: lvScene4.classList.contains('on'), view }));
-  step('key 4', s4); ok(s4.map === 'notte' && s4.shape === 'circle' && s4.soft === 75 && s4.on && s4.view === 'plate', 'key recalls the scene');
+  step('key 4', { ...s4, softFrom: soft0, softAt800ms: mid });
+  ok(s4.map === 'notte' && s4.shape === 'circle' && s4.soft === 75 && s4.on && s4.view === 'plate', 'key recalls the scene');
+  ok(soft0 === 75 || (mid - soft0) * (75 - mid) > 0, 'the faders glide to the scene, no cut');
   await page.click('#mapSeg [data-v=mono]'); await page.click('#lvStore'); await page.click('#lvScene8');
-  const st = await page.evaluate(() => ({ saved: JSON.parse(localStorage.getItem('vybraLive.scenes'))[7], view, msg: $('msg').textContent }));
+  const st = await page.evaluate(() => ({ saved: JSON.parse(localStorage.getItem('vybraLive.presets')).chladni[7], view, msg: $('msg').textContent }));
   step('saved into 8', { map: st.saved.map, shape: st.saved.shape, view: st.view, msg: st.msg });
-  ok(st.saved.map === 'mono' && st.saved.shape === 'circle' && st.view === 'plate' && /scene 8/.test(st.msg), 'Save stores the look into a scene');
+  ok(st.saved.map === 'mono' && st.saved.shape === 'circle' && st.view === 'plate' && /preset 8/.test(st.msg), 'Save stores the look into a preset');
   await page.keyboard.press('1'); await page.waitForTimeout(300);
   ok(await page.evaluate(() => S.map === 'originale' && S.shape === 'square'), 'back to scene 1');
+  // ⌘2 morphs to Particles, whose own presets take the pads; key 3 is Particles' third preset; ⌘1 brings the plate and its presets back
+  const shown = () => page.evaluate(() => [...document.querySelectorAll('.vs-body')].find(p => !p.hidden)?.id);
+  await page.keyboard.press('Meta+Digit2'); await page.waitForTimeout(1800);
+  await page.keyboard.press('3'); await page.waitForTimeout(1800);
+  const v2 = { pane: await shown(), pad: await page.evaluate(() => document.querySelector('#lvPads .on span')?.textContent), shape: await page.evaluate(() => document.querySelector('#v-particles-shape .on')?.dataset.v), lum: await lum(wall) };
+  step('⌘2, key 3', v2);
+  ok(v2.pane === 'vs-particles' && v2.pad === 'Galaxy' && v2.shape === 'galaxy' && v2.lum > 2, 'a visual with its own presets');
+  await page.keyboard.press('Meta+Digit1'); await page.waitForTimeout(1800);
+  ok(await shown() === 'vs-chladni' && await page.evaluate(() => document.querySelector('#lvPads .on span')?.textContent === 'Sand'), '⌘1 brings the plate and its presets back');
   await glCheck('scenes');
 
   /* only what a set needs is on screen */
@@ -162,9 +182,9 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
 
   /* MIDI learn: the panel guides each step */
   await menu('Live', 'MIDI learn'); await page.waitForTimeout(200);
-  await page.click('#zoom'); await page.waitForTimeout(200);
+  await page.click('#cx'); await page.waitForTimeout(200);
   const learn = (await panel()).MIDI; step('MIDI learn, slider clicked', learn);
-  ok(/move a knob.*Zoom/i.test(learn) && await page.evaluate(() => document.body.classList.contains('lv-learn')), 'learn guidance');
+  ok(/move a knob.*Complexity/i.test(learn) && await page.evaluate(() => document.body.classList.contains('lv-learn')), 'learn guidance');
   await page.click('#lvLearn'); await page.waitForTimeout(200);
   ok(!(await page.evaluate(() => document.body.classList.contains('lv-learn'))) && !(await checked('MIDI learn')), 'learn off');
 

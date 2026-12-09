@@ -77,30 +77,33 @@
   ` }));
 
   const wave = '<svg class="td-wave" viewBox="0 0 24 24" width="120" height="120" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M2 12c2.5-6 4.5-6 7 0s4.5 6 7 0 4.5-6 6 0"/></svg>';
+  const t = window.__t || (s => s), T = (title, text) => ({ title: t(title), text: t(text) });
   const STEPS = [
-    { title: 'Your set, on the wall', text: 'Vybra Stage listens to the music of your set and draws it as sand on a vibrating plate, live, on the LED wall. A two-minute tour.', demo: wave },
-    { at: ['.readout > span:has(#rLvl)', '#live > span:first-child'], title: 'Plug in the mixer', text: 'Send the mixer’s booth or rec out into your audio interface, then pick it in the <b>Audio input</b> menu at the top of the screen. LEVEL moves when the music arrives.',
-      demo: '<div class="td-flow"><b>MIXER<br>booth out</b><span></span><b>AUDIO<br>INTERFACE</b><span></span><b>MAC</b></div>' },
-    { at: ['#lvWall', '#lvSyphon'], title: 'Light the wall', text: '<b>Wall</b> <kbd>⌘E</kbd> fills the LED processor’s screen. <b>Syphon</b> sends the picture to Resolume, MadMapper or VDMX.',
+    { ...T('Your set, on the wall', 'Vybra Stage listens to the music of your set and draws it live on the LED wall. A two-minute tour.'), demo: wave },
+    { at: ['#live > span:first-child'], ...T('Plug in the mixer', 'Send the mixer’s booth or rec out into your audio interface, then pick it under <b>AUDIO IN</b> on the left. The level bar moves when the music arrives.'),
+      demo: `<div class="td-flow"><b>MIXER<br>booth out</b><span></span><b>AUDIO<br>INTERFACE</b><span></span><b>MAC</b></div>` },
+    { at: ['#lvWall', '#lvSyphon'], ...T('Light the wall', '<b>Wall</b> <kbd>⌘E</kbd> fills the LED processor’s screen. <b>Syphon</b> sends the picture to Resolume, MadMapper or VDMX.'),
       demo: '<div class="td-wall"><div class="mac"></div><div class="led"></div></div>' },
-    { at: ['#live > span:nth-child(2)'], title: 'Follow the beat', text: 'Turn on <b>Ableton Link</b> in rekordbox, Serato, Traktor or djay. The sand jumps on every beat, harder on the one.',
+    { at: ['#live > span:nth-child(2)'], ...T('Follow the beat', 'Turn on <b>Ableton Link</b> in rekordbox, Serato, Traktor or djay: the changes land on the beat. Without it Vybra Stage hears the kick by itself.'),
       demo: '<div class="td-beats"><i></i><i></i><i></i><i></i></div>' },
-    { at: ['#lvPads', '#lvDeck .row:first-child .lbl'], body: 'tour-pads', title: 'Change the look', text: 'Tap a scene or press <kbd>1</kbd>–<kbd>8</kbd>. With Link it changes on the next beat. To keep a look you made, press <b>Save</b>, then a scene.' },
-    { at: ['#lvAuto'], title: 'Let it run', text: '<b>Auto</b> moves to the next scene every 16 bars, right on the downbeat, while you mix. The button counts the bars left.',
-      demo: '<div class="td-bars">' + '<i></i>'.repeat(16) + '</div><em>16 BARS → NEXT SCENE</em>' },
-    { at: ['div.row:has(#mapSeg)', 'label:has(#freeze)'], title: 'Colour and feel', text: 'The swatches change the colour. <b>Sensitivity</b> for loud or quiet rooms, <b>Glow</b>, <b>Flow</b> and <b>Zoom</b> for the mood. <b>Freeze</b> holds the figure.',
+    { at: ['#vsCat'], ...T('Pick a visual', '<b>Chladni</b>, <b>Particles</b>, <b>Nebula</b>, <b>3D</b>, <b>Mosaic</b> or <b>Video</b>. Click one or press <kbd>⌘1</kbd>–<kbd>⌘6</kbd>: it morphs in.') },
+    { at: ['#lvPads', '#lvPresetRow .lbl'], body: 'tour-pads', ...T('Change the look', 'Every visual has eight presets: tap one or press <kbd>1</kbd>–<kbd>8</kbd>. With Link it changes on the next beat. To keep a look you made, press <b>Save</b>, then a preset.') },
+    { at: ['#lvAuto'], ...T('Let it run', '<b>Auto</b> moves to the next preset every 16 bars, right on the downbeat, while you mix. The button counts the bars left.'),
+      demo: '<div class="td-bars">' + '<i></i>'.repeat(16) + '</div><em>' + t('16 BARS → NEXT PRESET') + '</em>' },
+    { at: ['.vs-body:not([hidden])'], ...T('Make it yours', 'A few controls for the visual right here, the rest under <b>More settings</b>. <b>Add…</b> loads your own clips, pictures and 3D models (GLB, glTF, OBJ, FBX); a preset remembers which one.'),
       demo: '<div class="td-sliders"><i></i><i></i><i></i></div>' },
-    { at: ['#lvBlack'], title: 'Blackout', text: 'One press fades the wall and Syphon to black, one more brings them back. Also <kbd>⌘B</kbd>.',
+    { at: ['#lvFx'], ...T('Effects on top', '<b>Mirror</b>, <b>Radial mirror</b>, <b>ASCII</b> and <b>Blob tracking</b> work over any visual, and move with the music. Switch one on to see its settings.') },
+    { at: ['#lvBlack'], ...T('Blackout', 'One press fades the wall and Syphon to black, one more brings them back. Also <kbd>⌘B</kbd>.'),
       demo: '<div class="td-black"></div>' },
-    { at: ['#lvLearn'], title: 'Your controller', text: 'Press <b>MIDI learn</b>, click a scene, a fader or Blackout, then move a knob or hit a pad on your controller. Press it again when you’re done.',
+    { at: ['#lvLearn'], ...T('Your controller', 'Press <b>MIDI learn</b>, click a preset, a visual, a fader or Blackout, then move a knob or hit a pad on your controller. Press it again when you’re done.'),
       demo: '<div class="td-knob"><i></i><span>CC 21 → Glow</span></div>' },
-    { title: 'Ready', text: 'That’s all. The tour is in <b>Help › Vybra Stage tour</b> whenever you need it.', demo: wave, last: true },
+    { ...T('Ready', 'That’s all. The tour is in <b>Settings</b> and in <b>Help › Vybra Stage tour</b> whenever you need it.'), demo: wave, last: true },
   ];
 
   const root = Object.assign(document.createElement('div'), { id: 'tour', hidden: true });
   root.innerHTML = `<div id="tourSpot"></div><div id="tourCard" role="dialog" aria-modal="true" aria-labelledby="tourTitle">
-    <button id="tourSkip">Skip</button><div class="in"><div class="n"></div><h2 id="tourTitle"></h2><p></p><div class="demo"></div></div>
-    <div class="foot"><div class="dots">${'<i></i>'.repeat(STEPS.length)}</div><button id="tourBack">Back</button><button id="tourNext">Next</button></div></div>`;
+    <button id="tourSkip">${t('Skip')}</button><div class="in"><div class="n"></div><h2 id="tourTitle"></h2><p></p><div class="demo"></div></div>
+    <div class="foot"><div class="dots">${'<i></i>'.repeat(STEPS.length)}</div><button id="tourBack">${t('Back')}</button><button id="tourNext">${t('Next')}</button></div></div>`;
   document.body.append(root);
   const $t = s => root.querySelector(s), spot = $t('#tourSpot'), card = $t('#tourCard'), inner = $t('.in');
   let step = 0, swap = 0;
@@ -131,7 +134,7 @@
     $t('h2').textContent = s.title; $t('p').innerHTML = s.text;
     const demo = $t('.demo'); demo.innerHTML = s.demo || ''; demo.hidden = !s.demo;
     $t('#tourBack').style.visibility = step ? '' : 'hidden';
-    $t('#tourNext').textContent = s.last ? 'Start' : 'Next';
+    $t('#tourNext').textContent = t(s.last ? 'Start' : 'Next');
     [...$t('.dots').children].forEach((d, k) => d.classList.toggle('on', k === step));
     place(); $t('#tourNext').focus();
   }
@@ -155,5 +158,45 @@
   }, true);
   addEventListener('resize', () => root.hidden || place());
   L.on('tour', open);
-  if (get('vybraLive.tour') !== 'done') setTimeout(open, 600); // the first launch
+
+  /* ---- settings: the language (also asked at the very first launch, before the tour) and the tour. ⌘, or the button on the left */
+  const set = Object.assign(document.createElement('div'), { id: 'lvSet', hidden: true });
+  set.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-labelledby="lvSetT"><h2 id="lvSetT"></h2><p></p>
+    <div class="langs"><button data-v="en">English</button><button data-v="it">Italiano</button></div>
+    <div class="acts"><button id="lvSetTour">${t('Show the tour')}</button><button id="lvSetDone">${t('Done')}</button></div></div>`;
+  document.body.append(set);
+  document.head.appendChild(Object.assign(document.createElement('style'), { textContent: `
+    #lvSet { position: fixed; inset: 0; z-index: 1001; display: grid; place-items: center; background: #030304d9; font-family: "Familjen Grotesk", sans-serif; }
+    #lvSet[hidden] { display: none; }
+    #lvSet .box { width: 380px; padding: 28px; border-radius: 22px; background: #141416; border: 1px solid #ffffff17; box-shadow: 0 30px 80px -20px #000, inset 0 1px 0 #ffffff12; }
+    #lvSet h2 { margin: 0 0 8px; font-size: 30px; line-height: .92; font-weight: 600; letter-spacing: -.025em; }
+    #lvSet p { margin: 0 0 18px; font-size: 14px; color: var(--c-sec, #bbb); }
+    #lvSet .langs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    #lvSet .langs button { height: 52px; border-radius: 13px; font-size: 15px; letter-spacing: 0; }
+    #lvSet .langs button.on { background: var(--chrome); color: #000; }
+    #lvSet .acts { display: flex; gap: 8px; margin-top: 22px; }
+    #lvSet .acts button { flex: 1; height: 40px; border-radius: 999px; font-size: 14px; letter-spacing: 0; }
+    #lvSet.first .acts { display: none; }` }));
+  const lang = window.__lang || '';
+  function settings(first) {
+    set.classList.toggle('first', first);
+    set.querySelector('h2').textContent = first ? 'Vybra Stage' : t('Settings');
+    set.querySelector('p').textContent = first ? 'Choose the language · Scegli la lingua' : t('Language');
+    for (const b of set.querySelectorAll('.langs button')) b.classList.toggle('on', b.dataset.v === lang);
+    set.hidden = false; set.querySelector(first ? '.langs button' : '#lvSetDone').focus();
+  }
+  // a new language reloads the page in it (a second's blink; the wall, Syphon and the input come back by themselves)
+  set.querySelector('.langs').onclick = e => { const v = e.target.closest('button')?.dataset.v; if (!v) return; if (v === lang) { set.hidden = true; return; } L.send('lang', v); };
+  $t2('#lvSetDone').onclick = () => { set.hidden = true; };
+  $t2('#lvSetTour').onclick = () => { set.hidden = true; open(); };
+  function $t2(q) { return set.querySelector(q); }
+  document.addEventListener('keydown', e => {
+    if (set.hidden) return;
+    e.stopImmediatePropagation(); // presets and visuals wait until it's closed
+    if (e.key === 'Escape' && !set.classList.contains('first')) set.hidden = true;
+  }, true);
+  window.__stage.settings = () => settings(false);
+  L.on('settings', () => settings(false));
+  if (!lang) settings(true); // the very first launch: the language first, then (after the reload in it) the tour
+  else if (get('vybraLive.tour') !== 'done') setTimeout(open, 600);
 })();

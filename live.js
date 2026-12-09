@@ -3,6 +3,12 @@
   const L = window.vybraLive;
   if (!L || window.__vybraLive) return;
   window.__vybraLive = true;
+  const t = window.__t || (s => s), tr = t; // English or Italian (i18n.js); tr where t is taken
+  // looks.js and visuals.js plug in here: what draws the picture, and what a scene keeps besides the plate
+  const stage = window.__stage = {
+    plate(W, H) { setAspect(W / H); drawGPU(W, H, H, posterLook(W > 1400 ? 2048 : 1024)); }, // Vybra's sand plate, at the output's size
+    render: null, save: null, plan: null, pad: null,
+  };
   const get = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const put = (k, v) => { try { localStorage.setItem(k, v); } catch { } };
   const add = (tag, parent, props) => Object.assign(parent.appendChild(document.createElement(tag)), props);
@@ -12,14 +18,41 @@
   /* ---- LIVE panel, under Vybra's readout: what is on air at a glance. Its buttons are clickable and MIDI-learnable */
   add('style', document.head, { textContent: `
     main { grid-template-columns: 210px minmax(0, 1fr); }
-    #live { display: flex; flex-direction: column; gap: 14px; margin-top: 4px; padding-top: 20px; border-top: 1px solid #ffffff14; width: 100%; }
-    #live > span { display: flex; flex-direction: column; gap: 4px; }
-    #live b { font-size: 13px; line-height: 1.3; }
-    #live b.warn { color: #ffb340; } #live b.bad { color: #ff5f57; }
+    /* the left bar: one block per thing the DJ plugs in, each with its state (a coloured dot) and its control right there */
+    #live { display: flex; flex-direction: column; gap: 22px; width: 100%; }
+    #live > span { display: flex; flex-direction: column; gap: 8px; }
+    #live b { font-size: 13px; line-height: 1.3; display: flex; gap: 8px; align-items: baseline; }
+    #live b::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #30d158; box-shadow: 0 0 6px #30d15899; transform: translateY(-1px); }
+    #live b.warn { color: #ffb340; } #live b.warn::before { background: #ffb340; box-shadow: 0 0 6px #ffb34099; }
+    #live b.bad { color: #ff5f57; } #live b.bad::before { background: #ff5f57; box-shadow: 0 0 6px #ff5f5799; }
+    #live b.off { color: var(--c-sec); } #live b.off::before { background: #ffffff33; box-shadow: none; }
+    #live .meter { width: 100%; height: 6px; }
+    #lvInput { height: 38px; font-size: 13px; }
     #live .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    #live .keys button { height: 32px; border-radius: 9px; font-size: 12px; letter-spacing: 0; }
+    #live .keys button { height: 46px; border-radius: 11px; font-size: 13px; letter-spacing: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+      gap: 2px; padding: 0 12px; text-align: left; }
+    #live .keys button small { font-size: 10px; opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
     #live .keys button.on { background: var(--chrome); color: #000; }
-    #live .keys #lvLearn { grid-column: span 2; }
+    #live > span > button { height: 34px; border-radius: 9px; font-size: 12px; letter-spacing: 0; }
+    #live > span > button.on { background: var(--chrome); color: #000; }
+    .lv-dots { display: flex; gap: 6px; }
+    .lv-dots i { width: 100%; height: 6px; border-radius: 3px; background: var(--incasso); box-shadow: var(--incasso-ombra); transition: background .25s, box-shadow .25s; }
+    .lv-dots i.on { background: #fff; box-shadow: 0 0 8px #ffffffa0; transition: none; }
+    .lv-dots i.on:first-child { background: #ff3b30; box-shadow: 0 0 8px #ff3b30a0; }
+    header .sub { display: none; }
+    header { position: relative; }
+    /* Vybra's READY/LIVE pill only means "a source is on": the tally below means the outputs are on air */
+    #pill { display: none; }
+    /* the outputs are always the full rectangle, a round plate included: the preview isn't cut to a circle */
+    #frame.round { border-radius: 28px; } #frame.round #plate { border-radius: 16px; }
+    /* over the middle of the plate, level with the title */
+    #lvAir { position: absolute; left: calc(234px + (100% - 234px) / 2); top: 50%; translate: -50% -50%; display: flex; align-items: center; gap: 7px; padding: 7px 12px 6px 10px; border-radius: 8px; background: #ff3b30; color: #fff;
+      font-weight: 600; font-size: 12px; line-height: 1; letter-spacing: .1em; box-shadow: 0 0 0 1px #ff3b3040, 0 0 18px #ff3b3059; transition: opacity .35s, transform .35s; }
+    #lvAir::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: lvAir 1.6s ease-in-out infinite; }
+    #lvAir.off { opacity: 0; transform: translateY(-3px); pointer-events: none; }
+    @media (max-width: 860px) and (orientation: portrait) { #lvAir { left: auto; right: 0; translate: 0 -50%; } }
+    @keyframes lvAir { 50% { opacity: .35; } }
+    @media (prefers-reduced-motion: reduce) { #lvAir::before { animation: none; } }
     /* only what a set needs. Hidden, not removed: Vybra's engine still writes to these. The scene decides the look (no plate/poster switch);
        no analysis readings but the level, no other sources than the mixer, no poster, no recording */
     #viewSeg, .readout > span:has(#rNote, #rHz, #rMode, #rTim), #recBtn, #poster { display: none; }
@@ -28,11 +61,16 @@
     #lvDeck .lbl button { height: 26px; padding: 0 12px; border-radius: 8px; font-size: 11px; }
     #lvDeck .lbl button.on { background: #fff; color: #000; }
     #lvDeck .lbl div { display: flex; gap: 6px; }
+    #lvSettings { margin-top: auto; height: 34px; border-radius: 9px; font-size: 12px; letter-spacing: 0; background: none; box-shadow: inset 0 0 0 1px #ffffff1f; color: var(--c-sec); }
+    #live { min-height: 100%; }
+    /* the preview takes the output's proportions (a 16:9 wall is a 16:9 picture, not a letterbox) */
+    #frame { aspect-ratio: var(--ar, 1); width: min(100cqw, calc(100cqh * var(--ar, 1))); }
     #lvAuto { min-width: 70px; } /* the count changes; the button doesn't jump */
     #lvPads { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
     #lvPads button { height: 60px; padding: 7px 8px; border-radius: 11px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
       color: #fff; font-size: 12px; text-shadow: 0 1px 2px #000; box-shadow: inset 0 0 0 1px #ffffff1f, 0 2px 4px #0000008c; }
     #lvPads i { font-style: normal; font-size: 11px; opacity: .75; }
+    #lvPads span { text-align: left; font-size: 11.5px; line-height: 1.05; }
     #lvPads button.on { box-shadow: 0 0 0 2px var(--c-bg), 0 0 0 4px #fff; }
     #lvPads button.arm { animation: lvArm .25s steps(1) infinite; }
     @keyframes lvArm { 50% { box-shadow: 0 0 0 2px var(--c-bg), 0 0 0 4px #ffffff40; } }
@@ -41,15 +79,32 @@
     .lv-target { outline: 2px solid #ff3b30 !important; outline-offset: 3px; }
     .lv-learn :is(input[type=range], input[type=checkbox], button, .chk) { cursor: crosshair; }` });
   document.querySelector('h1').firstChild.textContent = 'Vybra Stage '; // Vybra's own logo stays
+  // on air for real (a wall on an external display, or Syphon with a client watching, and no blackout): a red tally, top right
+  const air = add('div', document.querySelector('header'), { id: 'lvAir', className: 'off', textContent: 'LIVE', role: 'status' });
   const panel = add('div', document.querySelector('.readout'), { id: 'live' });
-  const row = label => add('b', add('span', panel, { textContent: label }), { textContent: '—' });
-  const rIn = row('INPUT'), rLink = row('LINK'), rOut = row('OUTPUT'), rMidi = row('MIDI');
-  const keys = add('div', panel, { className: 'keys' });
-  const key = (id, text, title, cmd) => add('button', keys, { id, textContent: text, title, onclick: () => L.send('cmd', cmd) });
-  const kWall = key('lvWall', 'Wall', 'Wall output (⌘E)', 'wall'), kSy = key('lvSyphon', 'Syphon', 'Syphon output for Resolume, MadMapper…', 'syphon');
-  const kLearn = key('lvLearn', 'MIDI learn', 'Click a control, then move a knob (⌘L)', 'learn');
+  const sec = label => { const s = add('span', panel); s.append(label); return s; };
+  const status = s => add('b', s, { textContent: '—' });
+  const key = (parent, id, text, title, cmd) => add('button', parent, { id, title, onclick: () => L.send('cmd', cmd), innerHTML: `<span>${text}</span>` });
+  // AUDIO IN: the mixer's interface, picked right here (the Audio input menu does the same), how it is, and its level
+  const sIn = sec(t('AUDIO IN'));
+  const inSel = add('select', sIn, { id: 'lvInput', title: t('The audio interface that carries the mixer’s booth or rec out') });
+  inSel.setAttribute('aria-label', t('Audio input'));
+  const rIn = status(sIn);
+  $('rLvl').closest('.readout > span').style.display = 'none'; sIn.append($('rLvl').parentElement); // Vybra's level meter, moved: it keeps driving it
+  // BEAT: Ableton Link's tempo, and the bar's four beats lighting up (the one in red)
+  const sLink = sec(t('BEAT')), rLink = status(sLink), dots = add('span', sLink, { className: 'lv-dots', innerHTML: '<i></i><i></i><i></i><i></i>' });
+  // OUTPUT: what is on air, and the two outputs as switches that say where they go
+  const sOut = sec(t('OUTPUT')), rOut = status(sOut), keys = add('div', sOut, { className: 'keys' });
+  const kWall = key(keys, 'lvWall', 'Wall', t('Wall output (⌘E)'), 'wall'), kSy = key(keys, 'lvSyphon', 'Syphon', t('Syphon output for Resolume, MadMapper…'), 'syphon');
+  const wallSub = add('small', kWall), sySub = add('small', kSy);
+  kWall.setAttribute('aria-label', 'Wall'); kSy.setAttribute('aria-label', 'Syphon');
+  // MIDI: the controller and its mappings, and learning new ones
+  const sMidi = sec('MIDI'), rMidi = status(sMidi);
+  const kLearn = key(sMidi, 'lvLearn', 'MIDI learn', t('Click a control, then move a knob (⌘L)'), 'learn');
+  // the settings (language, the tour) are one click away, under everything else
+  add('button', panel, { id: 'lvSettings', textContent: t('Settings'), title: t('Language and tour (⌘,)'), onclick: () => stage.settings?.() });
   // blackout is the button that must never be hunted for: it takes the main action's place, bottom right
-  const kBlack = key('lvBlack', 'Blackout', 'Fade the outputs to black and back (⌘B)', 'blackout');
+  const kBlack = key(panel, 'lvBlack', 'Blackout', t('Fade the outputs to black and back (⌘B)'), 'blackout');
   document.querySelector('footer .bar').append(kBlack);
   const show = (el, text, cls = '') => { if (el.textContent !== text) el.textContent = text; if (el.className !== cls) el.className = cls; };
   const on = (el, v) => el.classList.toggle('on', !!v);
@@ -59,7 +114,7 @@
   const md = navigator.mediaDevices, gum = md.getUserMedia.bind(md);
   async function listInputs() {
     devs = (await md.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'default');
-    L.send('devices', devs.map(d => ({ deviceId: d.deviceId, label: d.label, selected: d.deviceId === inputId })));
+    sendInputs();
     // the chosen interface is back (or plugged in late): listen to it again
     const live = track && track.readyState === 'live' && track.getSettings().deviceId === inputId;
     if (S.src === 'mic' && inputId && !live && devs.some(d => d.deviceId === inputId)) setSource('mic');
@@ -72,10 +127,21 @@
       return st;
     });
   };
+  // the Audio input menu and the panel's list show the same inputs, with the same one chosen
+  function sendInputs() {
+    L.send('devices', devs.map(d => ({ deviceId: d.deviceId, label: d.label, selected: d.deviceId === inputId })));
+    const opts = [['', t(devs.length ? 'Choose the mixer…' : 'No inputs: allow the microphone')], ...devs.map(d => [d.deviceId, d.label || t('Input') + ' ' + d.deviceId.slice(0, 6)])];
+    if (inputId && !devs.some(d => d.deviceId === inputId)) opts.push([inputId, t('Chosen input (unplugged)')]);
+    const html = opts.map(([v, t]) => `<option value="${v}"${v ? '' : ' disabled'}>${t.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)}</option>`).join('');
+    if (inSel.dataset.html !== html) { inSel.innerHTML = html; inSel.dataset.html = html; }
+    inSel.value = inputId;
+  }
+  // not listInputs(): it would see the stream still opening and open a second one, left running under the next source
+  inSel.onchange = () => { inputId = inSel.value; put('vybraLive.input', inputId); setSource('mic'); sendInputs(); };
   md.addEventListener('devicechange', listInputs);
   // input names only show once the microphone is allowed: ask now, so the Audio input menu is ready before the set
   gum({ audio: true }).then(st => st.getTracks().forEach(t => t.stop())).catch(() => { }).finally(listInputs);
-  L.on('input', id => { inputId = id; put('vybraLive.input', id); setSource('mic'); });
+  L.on('input', id => { inputId = id; put('vybraLive.input', id); inSel.value = id; setSource('mic'); });
   // listening is remembered: after a restart the plate listens again
   const baseSource = setSource;
   setSource = v => { put('vybraLive.listen', v === 'mic' ? '1' : ''); return baseSource(v); };
@@ -147,6 +213,36 @@ onmessage = ({ data: d }) => {
   }
   L.on('blackout', v => { fadeTo = v ? 1 : 0; });
 
+  // scene changes morph instead of cutting: the faders glide to the new scene (ease in and out) so the figure and the motion change
+  // smoothly; what can't glide (colour map, material, plate shape) dissolves: the last picture is kept and fades out over the new
+  // one while the sand finds its new lines. Both reach the wall, Syphon and the control screen
+  // with Link the faders take one bar to arrive, so the change breathes with the music; without it 1.6 s
+  const DISSOLVE = 1400, ease = x => x < .5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2;
+  const glideMs = () => lk?.peers && lk.bpm > 40 ? Math.min(4000, 4 * 60000 / lk.bpm) : 1600;
+  let glide = null, swap = null, snap = null, snapAt = -1e9, P_SNAP = null, gliding = false, seed = 0;
+  stage.cut = f => { const g = swap; swap = () => { g?.(); f(); }; }; // a change that dissolves: it happens right after the next picture is kept
+  function keep(W, H) { // the picture just drawn, into a texture (a GPU copy)
+    if (snap?.w !== W || snap?.h !== H) { if (snap) gl.deleteTexture(snap.t); snap = { t: texture(W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR), w: W, h: H }; }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, snap.t); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, W, H);
+    snapAt = performance.now(); seed = Math.random() * 100;
+  }
+  function dissolve(a, W, H) {
+    if (stage.morph) return stage.morph(snap.t, 1 - a, W, H, seed); // looks.js: the old picture leaves in patches
+    P_SNAP ||= prog(FULL_VS, '#version 300 es\nprecision mediump float; in vec2 v; uniform sampler2D uT; uniform float uA; out vec4 o; void main() { o = vec4(texture(uT, vec2(v.x, 1. - v.y)).rgb, uA); }');
+    gl.useProgram(P_SNAP.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, snap.t); gl.uniform1i(P_SNAP.u.uT, 0); gl.uniform1f(P_SNAP.u.uA, a);
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    gl.bindVertexArray(noVao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.BLEND);
+  }
+  function glideStep(t) {
+    const e = ease(Math.min(1, (t - glide.t0) / glide.ms));
+    gliding = true;
+    for (const k in glide.to) { const el = $(k); if (!el) continue; const was = el.value; el.value = glide.from[k] + (glide.to[k] - glide.from[k]) * e; if (el.value !== was) fire(el); }
+    gliding = false;
+    if (e >= 1) glide = null;
+  }
+  // a fader moved by hand (or by a MIDI knob) during a glide is the DJ's: the glide lets go of it
+  document.addEventListener('input', e => { if (glide && !gliding) delete glide.to[e.target.id]; }, true);
+
 
   // the refresh's own clock, the same for every callback in it: timing the cap after a variable amount of work let a draw
   // slip one refresh early, then skip two (the wall at 52 fps in uneven steps)
@@ -163,87 +259,131 @@ onmessage = ({ data: d }) => {
     if (outSize() && !draws(now)) return;
     drawnAt = now;
     // the plate takes the output's proportions, so it fills it edge to edge; a round plate fits its height. Off air: a square
-    const [W, H] = outSize() || [cv.width, cv.width], ds = W > 1400 ? 2048 : 1024;
-    setAspect(W / H);
-    drawGPU(W, H, H, posterLook(ds));
+    const [W, H] = outSize() || [cv.width, cv.width];
+    (stage.render || stage.plate)(W, H);
+    const sa = 1 - Math.min(1, (performance.now() - snapAt) / DISSOLVE);
+    if (sa > .003) dissolve(sa, W, H);
+    if (swap) { keep(W, H); const f = swap; swap = null; f(); } // the new colour or shape shows from the next picture, under this one
     if (fade > .001) blackLayer();
     syphonOut(W, H);
     if (wall) wall.cx.drawImage(glc, 0, 0);
-    const s = cv.width, k = s / Math.max(W, H); // the control screen shows the output's picture, letterboxed
-    cx2.fillStyle = '#000'; cx2.fillRect(0, 0, s, s);
-    cx2.drawImage(glc, (s - W * k) / 2, (s - H * k) / 2, W * k, H * k);
+    // the control screen shows the output's picture in the output's proportions (Vybra's canvas is square: its height follows here)
+    if (W / H !== shownAr) { shownAr = W / H; $('frame').style.setProperty('--ar', shownAr); }
+    const cw = cv.width, ch = Math.round(cw * cv.clientHeight / Math.max(1, cv.clientWidth)) || cw;
+    if (cv.height !== ch) cv.height = ch;
+    const k = Math.min(cw / W, ch / H);
+    cx2.fillStyle = '#000'; cx2.fillRect(0, 0, cw, ch);
+    cx2.drawImage(glc, (cw - W * k) / 2, (ch - H * k) / 2, W * k, H * k);
   };
+  let shownAr = 1;
+  // the GPU reset (driver crash, eGPU unplugged): a fresh page brings everything back, the wall and Syphon included
+  glc.addEventListener('webglcontextlost', () => setTimeout(() => location.reload(), 300));
 
 
-  /* ---- the deck: what a DJ touches during a set. Scenes on top, then colour and the few faders that matter live;
-     the rest of Vybra's controls stay below, folded. Moved, not copied: Vybra's own handlers and MIDI learn keep working */
+  /* ---- the deck: what a DJ touches during a set. The visual on top (⌘1–6), its eight presets under it (keys 1–8), then that
+     visual's few controls (visuals.js). Each visual has its own presets: the plate's are colour, material, shape and faders */
   const sc = (map, soft, noise, zoom, flow, smear, cx, shape = 'square', mat = 'sabbia') =>
     ({ name: map === 'originale' ? MAT[mat].name : MAPS[map].name, shape, mat, plate: MAT[mat].plate, grain: MAT[mat].grain, map, cx, soft, noise, zoom, flow, smear });
   const SLIDERS = ['cx', 'soft', 'noise', 'zoom', 'flow', 'smear'];
-  let scenes = [sc('originale', 0, 6, 100, 0, 0, 45), sc('fuoco', 70, 40, 180, 60, 0, 45), sc('elettrico', 85, 35, 160, 70, 10, 60), sc('notte', 75, 40, 170, 50, 0, 40, 'circle'),
+  const plateDefaults = () => [sc('originale', 0, 6, 100, 0, 0, 45), sc('fuoco', 70, 40, 180, 60, 0, 45), sc('elettrico', 85, 35, 160, 70, 10, 60), sc('notte', 75, 40, 170, 50, 0, 40, 'circle'),
     sc('ambra', 95, 30, 130, 85, 0, 55, 'circle'), sc('static', 60, 45, 220, 30, 70, 70), sc('oranje', 80, 40, 150, 60, 20, 50, 'circle'), sc('mono', 55, 50, 200, 30, 0, 80)];
-  try { const saved = JSON.parse(get('vybraLive.scenes') || '[]'); saved.forEach((s, i) => { if (s && i < 8) scenes[i] = s; }); } catch { }
-  let scene = +(get('vybraLive.scene') ?? -1), armed = -1, storing = false;
-  // Auto: the next scene every 16 bars (a phrase in dance music), on the downbeat when Link gives the beat, else every 30 s
+  const presets = {}; // per visual, eight each; a visual not in here yet starts from visuals.js's defaults
+  try { Object.assign(presets, JSON.parse(get('vybraLive.presets') || '{}')); } catch { }
+  if (!presets.chladni) { // before the visuals there were only the plate's eight scenes: they become the plate's presets
+    const d = plateDefaults(); let old = [];
+    try { old = JSON.parse(get('vybraLive.scenes') || '[]'); } catch { }
+    old.forEach((s, i) => { if (s && i < 8 && (!s.vis || s.vis === 'chladni')) d[i] = s; });
+    presets.chladni = d;
+  }
+  let picked = {}; // the preset each visual is on
+  try { picked = JSON.parse(get('vybraLive.picked') || '{}'); } catch { }
+  const cat = () => stage.cat?.() || 'chladni';
+  const list = () => presets[cat()] ||= JSON.parse(JSON.stringify(stage.defaults?.[cat()] || plateDefaults()));
+  const persistP = () => put('vybraLive.presets', JSON.stringify(presets));
+  let armed = -1, storing = false;
+  // Auto: the next preset every 16 bars (a phrase in dance music), on the downbeat when Link gives the beat, else every 30 s
   const PHRASE = 16, AUTO_MS = 30000;
   let auto = get('vybraLive.auto') === '1', autoFrom = -1, autoAt = performance.now(), autoLeft = PHRASE; // autoFrom: the Link beat the phrase began on
 
   const aside = document.querySelector('aside'), cards = [...aside.querySelectorAll('details.card')];
   const deck = document.createElement('details');
   deck.className = 'card'; deck.id = 'lvDeck'; deck.open = true;
-  deck.innerHTML = `<summary>Live</summary><div class="body"><div class="row"><div class="lbl"><span>Scenes · keys 1–8</span>
-    <div><button id="lvAuto" title="Next scene every 16 bars, on the downbeat (with Link; without it, every 30 seconds). Picking a scene restarts the count">Auto</button>
-    <button id="lvStore" title="Save the look on screen into a scene: press Save, then the scene (or Shift-click a scene)">Save</button></div></div>
+  deck.innerHTML = `<summary>Live</summary><div class="body"><div class="row" id="lvPresetRow"><div class="lbl"><span>${t('Presets · keys 1–8')}</span>
+    <div><button id="lvAuto" title="${t('Next preset every 16 bars, on the downbeat (with Link; without it, every 30 seconds). Picking a preset restarts the count')}">Auto</button>
+    <button id="lvStore" title="${t('Save the look on screen into a preset: press Save, then the preset (or Shift-click it)')}">${t('Save')}</button></div></div>
     <div id="lvPads"></div></div></div>`;
   aside.prepend(deck);
   const body = deck.lastChild, padsEl = $('lvPads');
-  body.append($('mapSeg').closest('.row'), ...['sens', 'cx', 'soft', 'flow', 'zoom'].map(k => $(k).closest('.row')), $('freeze').closest('label'));
-  cards.forEach(c => c.open = false); // everything else is one click away, out of the way
-  cards[0].style.display = cards[4].style.display = 'none'; // Source (the mixer comes from the Audio input menu) and Poster
-  $('hint').textContent = 'Choose the mixer in the Audio input menu';
+  body.append($('sens').closest('.row'));
+  // Vybra's own cards go: what the stage needs of them is in the Live card (visuals.js moves the plate's controls into it)
+  cards.forEach(c => c.style.display = 'none');
+  $('hint').textContent = t('Choose the mixer under AUDIO IN');
   // a file dropped on the plate would switch the source away from the mixer mid-set (and must not open in the window either)
   for (const ev of ['dragover', 'drop']) document.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); }, true);
-  cards[3].querySelector('summary').textContent = 'Style';
-  cards[3].querySelector('.desc').textContent = 'Fine tuning of the look on the outputs.';
 
-  padsEl.innerHTML = scenes.map((_, i) => `<button id="lvScene${i + 1}" aria-label="Scene ${i + 1}"><i>${i + 1}</i><span></span></button>`).join('');
+  padsEl.innerHTML = Array.from({ length: 8 }, (_, i) => `<button id="lvScene${i + 1}" aria-label="${t('Preset')} ${i + 1}"><i>${i + 1}</i><span></span></button>`).join('');
   const pads = [...padsEl.children];
   function paint() {
+    const ps = list(), on = picked[cat()] ?? -1;
     pads.forEach((b, i) => {
-      const s = scenes[i];
-      b.style.background = `linear-gradient(180deg, transparent 40%, #000a), linear-gradient(90deg, ${(MAPS[s.map]?.c || [s.plate, s.grain]).join(', ')})`;
-      b.lastChild.textContent = s.name; b.title = `${s.name}: key ${i + 1}. Shift-click saves the look on screen here`;
-      b.classList.toggle('on', i === scene); b.classList.toggle('arm', i === armed);
+      const s = ps[i];
+      const look = stage.pad?.(s) || { name: s.name, c: MAPS[s.map]?.c || [s.plate, s.grain] };
+      const name = t(look.name);
+      b.style.background = `linear-gradient(180deg, transparent 40%, #000a), linear-gradient(90deg, ${look.c.join(', ')})`;
+      if (b.lastChild.textContent !== name) b.lastChild.textContent = name;
+      b.title = t('{name}: key {n}. Shift-click saves the look on screen here', { name, n: i + 1 });
+      b.classList.toggle('on', i === on); b.classList.toggle('arm', i === armed);
     });
     deck.classList.toggle('storing', storing); $('lvStore').classList.toggle('on', storing);
   }
+  stage.paint = () => paint();
+  stage.onCat = () => { armed = -1; paint(); }; // another visual: its own presets on the pads
   const fire = el => el.dispatchEvent(new Event('input', { bubbles: true }));
   const pick = (id, v) => $(id).querySelector(`[data-v="${v}"]`)?.click();
   function recall(i) {
-    const s = scenes[i]; armed = -1; scene = i; put('vybraLive.scene', i);
-    if (s.shape !== S.shape) pick('shapeSeg', s.shape);
-    if (s.mat !== S.mat) pick('matSeg', s.mat);
-    for (const [k, id] of [['plate', 'cPlate'], ['grain', 'cGrain']]) if (s[k] !== S[k]) { $(id).value = s[k]; fire($(id)); }
-    if (s.map !== S.map) pick('mapSeg', s.map);
-    for (const k of SLIDERS) if (s[k] !== S[k]) { $(k).value = s[k]; fire($(k)); }
+    const c = cat(), s = list()[i]; armed = -1; picked[c] = i; put('vybraLive.picked', JSON.stringify(picked));
+    glide = { t0: performance.now(), ms: glideMs(), from: {}, to: {} };
+    if (c === 'chladni') {
+      if (s.shape !== S.shape || s.mat !== S.mat || s.map !== S.map || s.plate !== S.plate || s.grain !== S.grain) stage.cut(() => {
+        if (s.shape !== S.shape) pick('shapeSeg', s.shape);
+        if (s.mat !== S.mat) pick('matSeg', s.mat);
+        for (const [k, id] of [['plate', 'cPlate'], ['grain', 'cGrain']]) if (s[k] !== S[k]) { $(id).value = s[k]; fire($(id)); }
+        if (s.map !== S.map) pick('mapSeg', s.map);
+      });
+      for (const k of SLIDERS) if (s[k] !== undefined && s[k] !== S[k]) { glide.from[k] = S[k]; glide.to[k] = s[k]; }
+    }
+    // the visual's own settings and the FX: what can't glide changes under the morph, the rest glides
+    const x = stage.plan?.(s);
+    if (x) {
+      for (const [id, [a, b]] of Object.entries(x.glide)) { glide.from[id] = a; glide.to[id] = b; }
+      if (x.swap) stage.cut(x.swap);
+      x.now?.();
+    }
+    if (!Object.keys(glide.to).length) glide = null;
     paint();
   }
   function go(i, store) {
     if (store) {
-      scenes[i] = { name: S.map === 'originale' ? MAT[S.mat].name : MAPS[S.map].name, shape: S.shape, mat: S.mat, plate: S.plate, grain: S.grain, map: S.map, ...Object.fromEntries(SLIDERS.map(k => [k, S[k]])) };
-      put('vybraLive.scenes', JSON.stringify(scenes)); storing = false; scene = i; paint(); say(`Saved into scene ${i + 1}.`); return;
+      const ps = list();
+      ps[i] = cat() === 'chladni'
+        ? { name: S.map === 'originale' ? MAT[S.mat].name : MAPS[S.map].name, shape: S.shape, mat: S.mat, plate: S.plate, grain: S.grain, map: S.map, ...Object.fromEntries(SLIDERS.map(k => [k, S[k]])), ...stage.save?.() }
+        : { name: ps[i]?.name || cat(), ...stage.save?.() };
+      persistP(); storing = false; picked[cat()] = i; put('vybraLive.picked', JSON.stringify(picked)); paint(); say(t('Saved into preset {n}.', { n: i + 1 })); return;
     }
-    autoFrom = -1; autoAt = performance.now(); // a scene picked by hand starts a new phrase
+    autoFrom = -1; autoAt = performance.now(); // a preset picked by hand starts a new phrase
     if (lk?.peers) { armed = i; paint(); } else recall(i); // with Link the change lands on the next beat, like a cue
   }
   padsEl.onclick = e => { const b = e.target.closest('button'); if (b) go(pads.indexOf(b), storing || e.shiftKey); };
-  const nextScene = () => recall((scene + 1) % scenes.length);
+  const nextScene = () => recall(((picked[cat()] ?? -1) + 1) % 8);
   $('lvAuto').onclick = () => { auto = !auto; put('vybraLive.auto', auto ? '1' : ''); autoFrom = -1; autoAt = performance.now(); autoLeft = PHRASE; render(); };
-  $('lvStore').onclick = () => { storing = !storing; paint(); say(storing ? 'Now tap the scene to save the look on screen into.' : ''); };
+  $('lvStore').onclick = () => { storing = !storing; paint(); say(storing ? t('Now tap the preset to save the look on screen into.') : ''); };
+  // 1–8: a preset of this visual; ⌘1–6: another visual; Shift: save
   document.addEventListener('keydown', e => {
     const n = /^Digit([1-8])$/.exec(e.code);
-    if (!n || e.metaKey || e.ctrlKey || e.altKey || e.target.matches?.('input:not([type=range]):not([type=checkbox]), select, textarea')) return;
-    e.preventDefault(); go(n[1] - 1, storing || e.shiftKey);
+    if (!n || e.ctrlKey || e.altKey || e.target.matches?.('input:not([type=range]):not([type=checkbox]), select, textarea')) return;
+    e.preventDefault();
+    if (e.metaKey) { const c = stage.cats?.[n[1] - 1]; if (c) stage.setCat(c); return; }
+    go(n[1] - 1, storing || e.shiftKey);
   });
   paint();
 
@@ -258,11 +398,11 @@ onmessage = ({ data: d }) => {
   document.addEventListener('pointerdown', e => {
     if (!learning) return;
     const el = e.target.closest('input[type=range], button') || e.target.closest('label')?.querySelector('input[type=checkbox]');
-    if (el && sel(el)) { mark(el); hint('Now move a knob, fader or pad for ' + nameOf(el), 6e4); }
+    if (el && sel(el)) { mark(el); hint(t('Now move a knob, fader or pad for {name}', { name: nameOf(el) }), 6e4); }
   }, true);
   L.on('learn', v => {
-    if (v === 'clear') { maps = {}; put('vybraLive.midi', '{}'); hint('MIDI mappings forgotten'); return; }
-    learning = v; document.body.classList.toggle('lv-learn', v); if (!v) { mark(null); hint(''); } else hint('Click a control in Vybra', 6e4);
+    if (v === 'clear') { maps = {}; put('vybraLive.midi', '{}'); hint(t('MIDI mappings forgotten')); return; }
+    learning = v; document.body.classList.toggle('lv-learn', v); if (!v) { mark(null); hint(''); } else hint(t('Click a control, then move a knob, fader or pad'), 6e4);
   });
   const last = {};
   function onMidi({ data: [st, n, v] }) {
@@ -271,7 +411,7 @@ onmessage = ({ data: d }) => {
     const key = (t === 0xB0 ? 'cc:' : 'note:') + (st & 15) + ':' + n;
     if (learning && target) {
       maps[key] = sel(target); put('vybraLive.midi', JSON.stringify(maps));
-      hint(`${t === 0xB0 ? 'CC' : 'Note'} ${n} (ch ${(st & 15) + 1}) → ${nameOf(target)}. Click the next control, or ⌘L to finish`, 8000); mark(null); return;
+      hint(tr('{what} {n} (ch {ch}) → {name}. Click the next control, or ⌘L to finish', { what: t === 0xB0 ? 'CC' : 'Note', n, ch: (st & 15) + 1, name: nameOf(target) }), 8000); mark(null); return;
     }
     const el = maps[key] && document.querySelector(maps[key]);
     const was = last[key]; last[key] = v;
@@ -291,20 +431,23 @@ onmessage = ({ data: d }) => {
   L.on('status', s => { Object.assign(app, s); render(); });
   function render() {
     const now = performance.now(), chosen = devs.find(d => d.deviceId === inputId)?.label;
-    if (S.src && S.src !== 'mic') show(rIn, `${{ file: 'Track', tone: 'Test tone', yt: 'YouTube' }[S.src]}: not the mixer`, 'warn');
-    else if (S.src !== 'mic') show(rIn, chosen ? `${chosen} · not listening: pick it again in Audio input` : 'Choose the mixer: Audio input menu, top bar', 'warn');
-    else if (!track || track.readyState !== 'live') show(rIn, `${chosen || 'Input'} lost: plug it back in`, 'bad');
-    else if (inputId && track.getSettings().deviceId !== inputId) show(rIn, `${track.label} (${chosen || 'chosen input'} not found)`, 'warn');
-    else if (now - heardAt > 4000) show(rIn, `${track.label} · no signal: check the booth/rec out`, 'warn');
-    else show(rIn, `${track.label} · listening`);
+    if (S.src && S.src !== 'mic') show(rIn, t('{src}: not the mixer', { src: t({ file: 'Track', tone: 'Test tone', yt: 'YouTube' }[S.src] || S.src) }), 'warn');
+    else if (S.src !== 'mic') show(rIn, t(chosen ? 'not listening: choose it again' : 'Choose the mixer above (or in the Audio input menu)'), 'warn');
+    else if (!track || track.readyState !== 'live') show(rIn, t('lost: plug it back in'), 'bad');
+    else if (inputId && track.getSettings().deviceId !== inputId) show(rIn, t('not found: listening to {name}', { name: track.label }), 'warn');
+    else if (now - heardAt > 4000) show(rIn, t('no signal: check the booth/rec out'), 'warn');
+    else show(rIn, t('listening'));
     const lk = app.link;
-    show(rLink, !lk ? 'unavailable' : !lk.on ? 'off' : lk.peers ? `${lk.bpm.toFixed(1)} BPM · ${lk.peers} peer${lk.peers > 1 ? 's' : ''}` : 'on · no peers on this network');
-    const o = [app.wall && 'Wall: ' + app.wall, app.syphon && `Syphon ${pw && sy.clients ? pw + '×' + ph + ' ' : ''}· ${app.syphon}`].filter(Boolean);
-    show(rOut, app.blackout ? 'BLACKOUT' : o.length ? o.join('\n') : 'off: press Wall or Syphon', app.blackout ? 'bad' : o.length ? '' : 'warn');
+    show(rLink, !lk ? t('Link unavailable') : !lk.on ? t('Link off') : lk.peers ? `${lk.bpm.toFixed(1)} BPM · ${lk.peers} ${t(lk.peers > 1 ? 'peers' : 'peer')}` : t('no Link peers: turn on Link in the DJ software'), lk?.peers ? '' : 'off');
+    const o = [app.wall && 'Wall: ' + t(app.wall), app.syphon && `Syphon ${pw && sy.clients ? pw + '×' + ph + ' ' : ''}· ${t(app.syphon)}`].filter(Boolean);
+    show(rOut, app.blackout ? 'BLACKOUT' : o.length ? o.join('\n') : t('off: press Wall or Syphon'), app.blackout ? 'bad' : o.length ? '' : 'warn');
     rOut.style.whiteSpace = 'pre-line';
+    show(wallSub, !app.wall ? t('off') : /preview/.test(app.wall) ? t('preview window') : app.wall.split(' · ')[0]);
+    show(sySub, t(!app.syphon ? 'off' : sy.clients ? 'sending' : 'no client yet'));
     const n = Object.keys(maps).length;
     show($('lvAuto'), auto ? `Auto · ${autoLeft}` : 'Auto', auto ? 'on' : '');
-    show(rMidi, note && now < noteUntil ? note : `${midiIn.length ? midiIn.join(', ') : 'no controller'} · ${n} mapped`, learning ? 'warn' : '');
+    show(rMidi, note && now < noteUntil ? note : `${midiIn.length ? midiIn.join(', ') : t('no controller')} · ${t('{n} mapped', { n })}`, learning ? 'warn' : midiIn.length ? '' : 'off');
+    air.classList.toggle('off', !(((app.wall && !/preview/.test(app.wall)) || /sending/.test(app.syphon)) && !app.blackout));
     on(kWall, app.wall); on(kSy, app.syphon); on(kLearn, app.learning); on(kBlack, app.blackout);
   }
 
@@ -316,12 +459,15 @@ onmessage = ({ data: d }) => {
     if (wall?.w.closed) { wall = null; dirty = true; }
     dirty = true; // full frame rate: flow, grain and glow keep moving
     rate += ((dt || rate) - rate) * .05; fastScreen = rate < .012;
+    if (glide) glideStep(t);
     if (fade !== fadeTo) fade = fadeTo > fade ? Math.min(fadeTo, fade + dt * 2) : Math.max(fadeTo, fade - dt * 2);
     if (amp > 0) heardAt = t;
     if (lk?.peers) {
       const b = Math.floor(lk.beat + (Date.now() - lk.at) / 60000 * lk.bpm);
       if (lastBeat >= 0 && b > lastBeat) {
         kick = Math.max(kick, b % 4 ? .6 : 1);
+        [...dots.children].forEach((d, i) => d.classList.toggle('on', i === b % 4));
+        setTimeout(() => dots.children[b % 4].classList.remove('on'), 120); // a flash: the transition fades it
         if (auto && b % 4 === 0) { // phrases start and end on a downbeat
           if (autoFrom < 0) autoFrom = b;
           else if (b - autoFrom >= PHRASE * 4) { autoFrom = b; armed = -1; nextScene(); }
@@ -331,6 +477,7 @@ onmessage = ({ data: d }) => {
       }
       lastBeat = b; autoAt = t; // if Link drops out, the 30 s count starts from there
     } else {
+      if (lastBeat >= 0) for (const d of dots.children) d.classList.remove('on');
       lastBeat = -1; autoFrom = -1; if (armed >= 0) recall(armed);
       if (auto) { if (t - autoAt >= AUTO_MS) { autoAt = t; nextScene(); } autoLeft = Math.ceil((AUTO_MS - (t - autoAt)) / 1000) + 's'; }
     }

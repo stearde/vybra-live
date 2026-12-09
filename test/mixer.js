@@ -49,7 +49,7 @@ function mix() {
     args: [...(process.env.VYBRA_APP ? [] : [dir]), '--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + wav,
       '--disable-features=AudioServiceOutOfProcess'], // the sandboxed audio service can't read the file
     executablePath: exe,
-    env: { ...process.env, VYBRA_USER_DATA: data, VYBRA_NO_CONFIRM: '1' },
+    env: { ...process.env, VYBRA_USER_DATA: data, VYBRA_NO_CONFIRM: '1', VYBRA_LANG: 'en' },
   });
   const page = await app.firstWindow();
   const errors = []; page.on('pageerror', e => errors.push(e.message));
