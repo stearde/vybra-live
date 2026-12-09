@@ -26,7 +26,7 @@ The first launch asks for the language (English or Italian), then shows a short 
 4. **Syphon**: a server called "Vybra Stage" for Resolume, MadMapper or VDMX.
 5. Play. The picture follows the notes and the kick; with Link on, changes land on the DJ software's beats.
 6. Pick a **visual** (⌘1–6) and one of its **presets** (keys 1–8, a key of the preset's own, or a pad mapped with MIDI learn). With a beat (Link's, or the tempo heard in the music) a preset lands on the next one.
-7. Or press **Auto**: the visual's next preset comes every 16 bars, on the downbeat, and right on a drop (the kick back after a break); the button counts the bars left. With no beat it changes every 30 seconds. Picking a preset by hand restarts the count.
+7. Or press **Auto**: the visual's next preset comes every 16 bars, on the downbeat, and right on a drop (the kick back after a break of four bars or more); the button counts the bars left. With no beat it changes every 30 seconds. Picking a preset by hand restarts the count.
 
 The **Live** card on the right is all a set needs: the visual, its presets, its few controls (the rest under **More settings**) and the input's Sensitivity. Every change morphs into place, over one bar when there is a beat: faders glide, palettes glide colour by colour, a shape flows into the next (the particles fly to their new places; the 3D shapes bend vertex by vertex), another visual comes in through the one that is still playing, and what can't flow leaves through a soft front over the new picture.
 

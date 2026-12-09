@@ -646,7 +646,7 @@ onmessage = ({ data: d }) => {
   }
 
   /* ---- every frame: outputs, blackout fade, Link beats; the panel a few times a second */
-  let lastBeat = -1, lastLink = null, t0 = performance.now(), fr = 0, rate = 1 / 60, lastKickB = -1, kickSeen = 0;
+  let lastBeat = -1, lastLink = null, t0 = performance.now(), fr = 0, rate = 1 / 60, lastKickB = -1, lastKickT = 0, kickSeen = 0;
   // a kick heard in the music since the last beat (the kick band's own hits: Link's beats don't count), caught as it happens
   const kickSince = () => { const k = kickSeen; kickSeen = 0; return k; };
   L.on('link', d => { lk = d; });
@@ -669,11 +669,12 @@ onmessage = ({ data: d }) => {
         if (ck.link) kick = Math.max(kick, b % 4 ? .6 : 1); // Link's beats make the sand jump; the music's own kicks already do
         [...dots.children].forEach((d, i) => d.classList.toggle('on', i === b % 4));
         setTimeout(() => dots.children[b % 4].classList.remove('on'), 120); // a flash: the transition fades it
-        // a drop: the kick back after two bars or more without it. With Auto on, the next preset lands right on it
-        if (lastKickB < 0) lastKickB = b;
-        const quiet = b - lastKickB;
-        if (kickSince()) lastKickB = b;
-        const drop = quiet >= 8 && b === lastKickB;
+        // a drop: the kick back after a break, four bars and 6 s or more without it (a fill's gap is shorter). With Auto on, the
+        // next preset lands right on it
+        if (lastKickB < 0) { lastKickB = b; lastKickT = t; }
+        const quiet = b - lastKickB, gap = t - lastKickT;
+        if (kickSince()) { lastKickB = b; lastKickT = t; }
+        const drop = quiet >= 16 && gap >= 6000 && b === lastKickB;
         if (auto && drop) { autoFrom = b; armed = null; nextScene(); }
         else if (auto && b % 4 === 0) { // phrases start and end on a downbeat
           if (autoFrom < 0) autoFrom = b;

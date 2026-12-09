@@ -1,6 +1,6 @@
 {
   "name": "vybra-live",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Vybra on an LED wall, driven by the DJ: line input, Ableton Link, MIDI learn",
   "main": "main.js",
