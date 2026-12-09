@@ -70,8 +70,8 @@
     #lvDeck .lbl button { height: 26px; padding: 0 12px; border-radius: 8px; font-size: 11px; }
     #lvDeck .lbl button.on { background: #fff; color: #000; }
     #lvDeck .lbl div { display: flex; gap: 6px; }
-    #lvSettings { margin-top: auto; height: 34px; border-radius: 9px; font-size: 12px; letter-spacing: 0; background: none; box-shadow: inset 0 0 0 1px #ffffff1f; color: var(--c-sec); display: flex; align-items: center; justify-content: center; gap: 7px; }
-    #lvSettings svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
+    #lvSettings { margin-top: auto; align-self: flex-start; width: 34px; padding: 0; height: 34px; border-radius: 9px; font-size: 12px; letter-spacing: 0; background: none; box-shadow: inset 0 0 0 1px #ffffff1f; color: var(--c-sec); display: flex; align-items: center; justify-content: center; gap: 7px; }
+    #lvSettings svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
     #live { min-height: 100%; }
     /* the preview takes the output's proportions (a 16:9 wall is a 16:9 picture, not a letterbox) */
     #frame { aspect-ratio: var(--ar, 1); width: min(100cqw, calc(100cqh * var(--ar, 1))); }
@@ -176,7 +176,7 @@
   const sMidi = sec('MIDI'), rMidi = status(sMidi);
   const kLearn = key(sMidi, 'lvLearn', 'MIDI learn', t('Click a control, then move a knob (⌘L)'), 'learn');
   // the settings (language, the tour) are one click away, under everything else
-  add('button', panel, { id: 'lvSettings', innerHTML: `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M13.35 6.34 L15.05 6.56 L15.05 9.44 L13.35 9.66 L12.96 10.60 L14.01 11.97 L11.97 14.01 L10.60 12.96 L9.66 13.35 L9.44 15.05 L6.56 15.05 L6.34 13.35 L5.40 12.96 L4.03 14.01 L1.99 11.97 L3.04 10.60 L2.65 9.66 L0.95 9.44 L0.95 6.56 L2.65 6.34 L3.04 5.40 L1.99 4.03 L4.03 1.99 L5.40 3.04 L6.34 2.65 L6.56 0.95 L9.44 0.95 L9.66 2.65 L10.60 3.04 L11.97 1.99 L14.01 4.03 L12.96 5.40 Z M8 5.6 A2.4 2.4 0 1 0 8 10.4 A2.4 2.4 0 1 0 8 5.6 Z"/></svg><span>${t('Settings')}</span>`, title: t('Language and tour (⌘,)'), onclick: () => stage.settings?.() });
+  add('button', panel, { id: 'lvSettings', innerHTML: `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M13.35 6.34 L15.05 6.56 L15.05 9.44 L13.35 9.66 L12.96 10.60 L14.01 11.97 L11.97 14.01 L10.60 12.96 L9.66 13.35 L9.44 15.05 L6.56 15.05 L6.34 13.35 L5.40 12.96 L4.03 14.01 L1.99 11.97 L3.04 10.60 L2.65 9.66 L0.95 9.44 L0.95 6.56 L2.65 6.34 L3.04 5.40 L1.99 4.03 L4.03 1.99 L5.40 3.04 L6.34 2.65 L6.56 0.95 L9.44 0.95 L9.66 2.65 L10.60 3.04 L11.97 1.99 L14.01 4.03 L12.96 5.40 Z M8 5.6 A2.4 2.4 0 1 0 8 10.4 A2.4 2.4 0 1 0 8 5.6 Z"/></svg>`, title: t('Settings') + ' · ' + t('Language and tour (⌘,)'), ariaLabel: t('Settings'), onclick: () => stage.settings?.() });
   // blackout is the button that must never be hunted for: it takes the main action's place, bottom right
   const kBlack = key(panel, 'lvBlack', 'Blackout', t('Fade the outputs to black and back (⌘B)'), 'blackout');
   document.querySelector('footer .bar').append(kBlack);
