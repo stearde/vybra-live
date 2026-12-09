@@ -84,7 +84,7 @@
       demo: `<div class="td-flow"><b>MIXER<br>booth out</b><span></span><b>AUDIO<br>INTERFACE</b><span></span><b>MAC</b></div>` },
     { at: ['#lvWall', '#lvSyphon'], ...T('Light the wall', '<b>Wall</b> <kbd>⌘E</kbd> fills the LED processor’s screen. <b>Syphon</b> sends the picture to Resolume, MadMapper or VDMX.'),
       demo: '<div class="td-wall"><div class="mac"></div><div class="led"></div></div>' },
-    { at: ['#live > span:nth-child(2)'], ...T('Follow the beat', 'Turn on <b>Ableton Link</b> in rekordbox, Serato, Traktor or djay: the changes land on the beat. Without it Vybra Stage hears the kick by itself.'),
+    { at: ['#live > span:nth-child(2)'], ...T('Follow the beat', 'Turn on <b>Ableton Link</b> in rekordbox, Serato, Traktor or djay: the changes land on the beat. Without it Vybra Stage finds the tempo in the music by itself, and lights up what it hears: kick, snare, hats, bass.'),
       demo: '<div class="td-beats"><i></i><i></i><i></i><i></i></div>' },
     { at: ['#vsCat'], ...T('Pick a visual', '<b>Chladni</b>, <b>Particles</b>, <b>Nebula</b>, <b>3D</b>, <b>Mosaic</b> or <b>Video</b>. Click one or press <kbd>⌘1</kbd>–<kbd>⌘6</kbd>: it morphs in.') },
     { at: ['#lvPads', '#lvPresetRow .lbl'], body: 'tour-pads', ...T('Change the look', 'Every visual has eight presets: tap one or press <kbd>1</kbd>–<kbd>8</kbd>. With Link it changes on the next beat. To keep a look you made, press <b>Save</b>, then a preset.') },

@@ -75,7 +75,7 @@ function mix() {
   const run = await page.evaluate(secs => new Promise(r => {
     const s = { notes: [], modes: [], kicks: 0, loud: 0, n: 0, maps: [], ft: [], autoLog: [], slowAt: [] }, t0 = performance.now();
     s.draws = []; const baseDraw = drawGPU; drawGPU = (...a) => { s.draws.push(document.timeline.currentTime); return baseDraw(...a); }; // every frame the wall gets
-    let prevKick = 0, prevMap = S.map, last = t0, k = 0;
+    let prevKick = 0, prevMap = S.map, last = t0, k = 0, prevNote = note; s.noteAt = []; s.bpms = [];
     const f = now => {
       (s.fts ||= []).push(last); s.ft.push(now - last); if (now - last > 17.5) s.slowAt.push([+((now - t0) / 1000).toFixed(2), +(now - last).toFixed(1)]); last = now;
       if (++k % 6 === 0) { // ~20 samples a second
@@ -84,6 +84,9 @@ function mix() {
         s.modes.push(curMode);
       }
       if (kick > .5 && prevKick <= .5) s.kicks++;
+      // when the figure's note changes: where in the beat (0 = on it); the tempo heard in the music, alongside Link's
+      if (note !== prevNote) { const ck = __stage.clock(); s.noteAt.push(ck ? +(ck.beat(now) % 1).toFixed(2) : -1); prevNote = note; }
+      if (k % 60 === 0) s.bpms.push(+__stage.tempo.bpm.toFixed(1));
       if (lvAuto.textContent !== s.autoLog.at(-1)?.[0]) s.autoLog.push([lvAuto.textContent, +((now - t0) / 1000).toFixed(1), document.querySelector('#live > span:nth-child(2) b').textContent]);
       prevKick = kick;
       if (S.map !== prevMap) { s.maps.push([S.map, +((now - t0) / 1000).toFixed(1)]); prevMap = S.map; }
@@ -106,6 +109,10 @@ function mix() {
   step('figure changes', `${modeChanges} in 40 s, ${new Set(run.modes).size} figures`);
   step('sand jumps', `${run.kicks} (40 s at 128 BPM = ~85 beats)`);
   step('auto', { changes: run.maps, button: run.auto });
+  const late = run.noteAt.filter(x => x < 0 || x > .3);
+  step('figure on the beat', `${run.noteAt.length} new notes, ${late.length} off the beat ${late.length ? JSON.stringify(late) : ''}`);
+  const heard = run.bpms.slice(8); // after the first 8 s
+  step('tempo heard', `${JSON.stringify(run.bpms)}`);
   const dg = run.draws.slice(10).map((t, i, d) => i && t - d[i - 1]).slice(1), wallSlow = dg.filter(x => x > 20);
   if (process.env.WALL_HIST) { const h = {}; for (const x of dg) h[Math.round(x)] = (h[Math.round(x)] || 0) + 1; console.log('wall gaps ms', JSON.stringify(h)); const g = {}; for (const x of ft) g[Math.round(x)] = (g[Math.round(x)] || 0) + 1; console.log('refresh gaps ms', JSON.stringify(g)); const D = new Set(run.draws); let lateD = 0, lateS = 0, allD = 0; run.ft.forEach((x, i) => { const d = D.has(run.fts[i]); allD += d; if (x > 12) d ? lateD++ : lateS++; }); console.log('late after a drawing refresh', lateD, 'after a sending one', lateS, 'drawing refreshes', allD, 'of', run.ft.length); }
   step('wall frames', { fps: +(1000 / (dg.reduce((a, b) => a + b) / dg.length)).toFixed(1), max: +Math.max(...dg).toFixed(1), late: wallSlow.length, worst: wallSlow.sort((a, b) => b - a).slice(0, 5).map(x => +x.toFixed(1)) });
@@ -122,6 +129,8 @@ function mix() {
   ok(run.kicks >= 60, 'the sand jumps with the beat');
   ok(run.maps[0]?.[0] === 'elettrico' && run.maps[0][1] > 29.5 && run.maps[0][1] < 32.5, 'Auto: the next scene after 16 bars (30 s at 128 BPM)');
   ok(slow <= 2 && wallSlow.length <= 2 && syFps >= 50, 'no slow frames, the wall at an even 60 fps, Syphon at frame rate');
+  ok(heard.length && heard.every(b => Math.abs(b - BPM) < 1.5), 'the tempo is heard in the music: 128 BPM');
+  ok(run.noteAt.length >= 8 && late.length <= 1, 'the figure changes on the beat');
   ok(!errors.length, 'no page errors: ' + errors.join('; '));
   console.log('PASS');
 

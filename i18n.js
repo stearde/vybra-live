@@ -28,7 +28,7 @@
     'Choose the mixer under AUDIO IN': 'Scegli il mixer in INGRESSO AUDIO',
     // presets
     'Presets · keys 1–8': 'Preset · tasti 1–8', 'Preset': 'Preset', 'Save': 'Salva',
-    'Next preset every 16 bars, on the downbeat (with Link; without it, every 30 seconds). Picking a preset restarts the count': 'Preset successivo ogni 16 battute, sul primo tempo (con Link; senza, ogni 30 secondi). Scegliere un preset fa ripartire il conteggio',
+    'Next preset every 16 bars, on the downbeat (Link’s, or the tempo heard in the music; with neither, every 30 seconds). Picking a preset restarts the count': 'Preset successivo ogni 16 battute, sul primo tempo (di Link, o del tempo sentito nella musica; senza nessuno dei due, ogni 30 secondi). Scegliere un preset fa ripartire il conteggio',
     'Save the look on screen into a preset: press Save, then the preset (or Shift-click it)': 'Salva il look sullo schermo in un preset: premi Salva, poi il preset (o Maiusc-clic sul preset)',
     '{name}: key {n}. Shift-click saves the look on screen here': '{name}: tasto {n}. Maiusc-clic salva qui il look sullo schermo',
     'Saved into preset {n}.': 'Salvato nel preset {n}.', 'Now tap the preset to save the look on screen into.': 'Ora tocca il preset in cui salvare il look sullo schermo.',
@@ -46,6 +46,9 @@
     'Add 3D models: GLB, glTF, OBJ, FBX': 'Aggiungi modelli 3D: GLB, glTF, OBJ, FBX', 'Add videos or pictures': 'Aggiungi video o immagini', 'Remove the selected file from the library': 'Rimuovi il file scelto dalla libreria',
     'Remove “{name}” from Vybra Stage? Presets that use it will show something else.': 'Rimuovere “{name}” da Vybra Stage? I preset che lo usano mostreranno altro.',
     'Add a video: the clips play with the music': 'Aggiungi un video: le clip suonano con la musica',
+    'Animation': 'Animazione', 'Still': 'Ferma', 'Figure changes': 'La figura cambia', 'Every note': 'A ogni nota', 'On the beat': 'Sul beat', 'On the bar': 'Sulla battuta',
+    'What Vybra Stage hears in the mix': 'Quello che Vybra Stage sente nel mix', 'KICK': 'CASSA', 'SNARE': 'RULLANTE', 'HATS': 'HI-HAT', 'BASS': 'BASSO',
+    '{bpm} BPM · heard in the music': '{bpm} BPM · sentiti nella musica',
     // FX
     'Mirror': 'Specchio', 'Radial mirror': 'Specchio radiale', 'ASCII': 'ASCII', 'Blob tracking': 'Blob tracking',
     'Left ↔ right': 'Sinistra ↔ destra', 'Top ↕ bottom': 'Sopra ↕ sotto', 'Four ways': 'Quattro lati', 'Segments': 'Spicchi', 'Character size': 'Dimensione caratteri',
@@ -73,7 +76,7 @@
     'Light the wall': 'Accendi il wall',
     '<b>Wall</b> <kbd>⌘E</kbd> fills the LED processor’s screen. <b>Syphon</b> sends the picture to Resolume, MadMapper or VDMX.': '<b>Wall</b> <kbd>⌘E</kbd> riempie lo schermo del processore LED. <b>Syphon</b> manda l’immagine a Resolume, MadMapper o VDMX.',
     'Follow the beat': 'Segui il beat',
-    'Turn on <b>Ableton Link</b> in rekordbox, Serato, Traktor or djay: the changes land on the beat. Without it Vybra Stage hears the kick by itself.': 'Attiva <b>Ableton Link</b> in rekordbox, Serato, Traktor o djay: i cambi cadono a tempo. Senza, Vybra Stage sente il kick da solo.',
+    'Turn on <b>Ableton Link</b> in rekordbox, Serato, Traktor or djay: the changes land on the beat. Without it Vybra Stage finds the tempo in the music by itself, and lights up what it hears: kick, snare, hats, bass.': 'Attiva <b>Ableton Link</b> in rekordbox, Serato, Traktor o djay: i cambi cadono sul beat. Senza Link, Vybra Stage trova da solo il tempo nella musica e accende quello che sente: cassa, rullante, hi-hat, basso.',
     'Pick a visual': 'Scegli un visual',
     '<b>Chladni</b>, <b>Particles</b>, <b>Nebula</b>, <b>3D</b>, <b>Mosaic</b> or <b>Video</b>. Click one or press <kbd>⌘1</kbd>–<kbd>⌘6</kbd>: it morphs in.': '<b>Chladni</b>, <b>Particelle</b>, <b>Nebula</b>, <b>3D</b>, <b>Mosaico</b> o <b>Video</b>. Cliccane uno o premi <kbd>⌘1</kbd>–<kbd>⌘6</kbd>: entra con un morphing.',
     'Change the look': 'Cambia il look',

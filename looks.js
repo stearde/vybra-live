@@ -51,14 +51,16 @@ float rnd(uint v) { return float(pcg(v)) / 4294967295.; }`;
   }
   const palRGB = (k, x) => { const L = mapLUT((PALS[k] || PALS.mono).c), i = Math.round(Math.min(1, Math.max(0, x)) * 255) * 4; return [L[i] / 255, L[i + 1] / 255, L[i + 2] / 255]; };
 
-  /* ---- as little delay as the sound allows. Vybra reads the notes from the last 85 ms of sound (pitch needs that much); the beat
-     and the bass are read here from the last 10 ms instead: a low band and a high band, each against its own recent average.
-     Measured on a click track: a frame (~16 ms) ahead of Vybra's own beats. They make the plate's sand jump too */
-  const fast = ST.fast = { a: null, buf: new Float32Array(1024), avg: [1e-4, 1e-4], pk: [1e-5, 1e-5], env: [0, 0], at: [0, 0], hits: 0 };
+  /* ---- as little delay as the sound allows. Vybra reads the notes from the last 85 ms of sound (pitch needs that much); the drums
+     are read here from the last 10 ms instead, in three bands, each against its own recent average: below 150 Hz the kick (and the
+     bass's level), around 1.8 kHz the snare and the clap, above 7 kHz the hats. Measured on a click track: a frame (~16 ms) ahead of
+     Vybra's own beats. The kick makes the plate's sand jump; the snare nudges it */
+  const BANDS = [['lowpass', 150, 0, 120], ['bandpass', 1800, .8, 120], ['highpass', 7000, 0, 60]]; // type, Hz, Q, ms between two hits
+  const fast = ST.fast = { a: null, buf: new Float32Array(1024), avg: [1e-4, 1e-4, 1e-4], pk: [1e-5, 1e-5, 1e-5], env: [0, 0, 0], at: [0, 0, 0], hits: 0, hit: [0, 0, 0] };
   function tap() {
     if (fast.a || typeof analyser === 'undefined' || !analyser || !ac) return false;
-    fast.a = [['lowpass', 150], ['highpass', 2500]].map(([type, f]) => {
-      const b = ac.createBiquadFilter(), a = ac.createAnalyser(); b.type = type; b.frequency.value = f; a.fftSize = 1024; a.smoothingTimeConstant = 0;
+    fast.a = BANDS.map(([type, f, q]) => {
+      const b = ac.createBiquadFilter(), a = ac.createAnalyser(); b.type = type; b.frequency.value = f; if (q) b.Q.value = q; a.fftSize = 1024; a.smoothingTimeConstant = 0;
       analyser.connect(b); b.connect(a); return a; // Vybra's analyser passes the sound on unchanged
     });
     return true;
@@ -67,7 +69,7 @@ float rnd(uint v) { return float(pcg(v)) / 4294967295.; }`;
     if (!fast.a && !tap()) return 0;
     const d = fast.buf, n = Math.min(1024, Math.round(ac.sampleRate * .01));
     let hit = 0;
-    for (let j = 0; j < 2; j++) {
+    for (let j = 0; j < 3; j++) {
       fast.a[j].getFloatTimeDomainData(d);
       let s = 0, all = 0;
       for (let i = 0; i < 1024; i++) { const x = d[i] * d[i]; all += x; if (i >= 1024 - n) s += x; }
@@ -75,15 +77,84 @@ float rnd(uint v) { return float(pcg(v)) / 4294967295.; }`;
       fast.pk[j] = Math.max(e, fast.pk[j] * .996, 1e-5);
       fast.env[j] = Math.min(1, Math.sqrt(all / 1024) / fast.pk[j] * 1.25); // ~21 ms: a 50 Hz kick's ripple doesn't flicker it
       const rise = (e - a * 1.5) / fast.pk[j];
-      // highs (hats, snares) only nudge: the beat is the low band's. One hit per band per 120 ms: a kick's tail doesn't fire again
-      if (rise > .15 && now - fast.at[j] > 120) { fast.at[j] = now; hit = Math.max(hit, j ? .4 : Math.min(1, .35 + rise * 1.6)); if (!j) fast.hits++; }
+      if (!j) tempoFeed(now, Math.max(0, rise));
+      fast.hit[j] = 0;
+      if (rise > .15 && now - fast.at[j] > BANDS[j][3]) { // one hit per band per window: a kick's tail doesn't fire again
+        fast.at[j] = now; fast.hit[j] = Math.min(1, .35 + rise * 1.6);
+        if (!j) { hit = Math.max(hit, fast.hit[0]); fast.hits++; } else if (j === 1) hit = Math.max(hit, .4);
+      }
       fast.avg[j] += (e - a) * .06;
     }
     return hit;
   }
+
+  /* ---- the tempo, heard in the music when there is no Link: the kick band's onsets over the last 8 s, autocorrelated. The beat then
+     runs on by itself (through a breakdown too) and is pulled, gently, onto the kicks it hears */
+  const tempo = ST.tempo = { bpm: 0, conf: 0, P: 0, t0: 0, n0: 0, odd: 0, locked: () => tempo.conf > .12 && tempo.bpm > 0, beat: now => tempo.n0 + (now - tempo.t0) / tempo.P };
+  const TN = 800, ons = new Float32Array(TN), tx = new Float32Array(TN), tr = new Float32Array(200); // 10 ms bins
+  let tBin = -1, tHold = 0, tNext = 0, tFill = 0; // tFill: how many bins hold music since the last reset
+  function tempoFeed(now, v) {
+    const b = Math.floor(now / 10);
+    if (tBin < 0 || b - tBin > TN) { ons.fill(0); tBin = b - 1; tFill = 0; }
+    while (tBin < b) { ons[++tBin % TN] = tHold * .5; tFill++; } // the bins between two frames
+    ons[b % TN] = Math.max(ons[b % TN], v); tHold = v;
+    if (now >= tNext && tFill >= 400) { tNext = now + 500; tempoEstimate(now); } // 4 s of music before a first tempo
+  }
+  function tempoEstimate(now) {
+    let m = 0;
+    for (let i = 0; i < TN; i++) { tx[i] = ons[(tBin + 1 + i) % TN]; m += tx[i]; }
+    m /= TN; let v0 = 0;
+    for (let i = 0; i < TN; i++) { tx[i] -= m; v0 += tx[i] * tx[i]; }
+    if (v0 < 1e-6) { tempo.conf *= .9; return; }
+    const corr = L => { let s = 0; for (let i = L; i < TN; i++) s += tx[i] * tx[i - L]; return s / (TN - L); };
+    for (let L = 30; L <= 190; L++) tr[L] = corr(L);
+    // 70–190 BPM, the lag scored with its double too (a steady pulse repeats); dance tempos (around 124) win an octave doubt
+    let best = 0, bl = 0;
+    for (let L = 32; L <= 86; L++) {
+      const bpm = 6000 / L, w = Math.exp(-.5 * (Math.log2(bpm / 124) / .45) ** 2), sc = (tr[L] + .5 * tr[2 * L]) * w;
+      if (sc > best) { best = sc; bl = L; }
+    }
+    if (!bl) return;
+    const b = tr[bl];
+    // refined over 4, then 8 beats: a bin is 10 ms, over 8 beats only 1.25 ms of a beat
+    let P = bl * 10;
+    for (const m of [4, 8]) {
+      const c0 = Math.round(m * P / 10); let bm = c0, bv = -Infinity;
+      for (let L = c0 - 3; L <= c0 + 3; L++) { const v = corr(L); if (v > bv) { bv = v; bm = L; } }
+      const y0 = corr(bm - 1), y2 = corr(bm + 1), dd = y0 - 2 * bv + y2;
+      P = (bm + (dd < 0 ? .5 * (y0 - y2) / dd : 0)) * 10 / m;
+    }
+    const conf = b / (v0 / TN);
+    tempo.conf += (conf - tempo.conf) * .5;
+    if (tempo.conf < .12) return;
+    // the phase: where a comb of beats P apart collects the most kick over the last 8 s
+    let bp = 0, bs = -1;
+    for (let ph = 0; ph < P / 10; ph++) { let sc = 0; for (let t = TN - 1 - ph; t >= 0; t -= P / 10) sc += tx[Math.round(t)]; if (sc > bs) { bs = sc; bp = ph; } }
+    const heard = (tBin - bp) * 10; // the time of the last beat heard
+    if (!tempo.P || Math.abs(P / tempo.P - 1) > .04) { // a new tempo: taken after it is heard twice in a row
+      if (++tempo.odd < 2 && tempo.P) return;
+      tempo.n0 = tempo.P ? Math.round(tempo.beat(heard)) : 0; tempo.P = P; tempo.t0 = heard; // the count goes on
+    } else {
+      tempo.P += (P - tempo.P) * .6;
+      const e = tempo.beat(heard), err = e - Math.round(e); // the phase error, in beats
+      tempo.t0 += err * tempo.P * .4;
+    }
+    tempo.odd = 0; tempo.bpm = 60000 / tempo.P;
+  }
+  // the figure: with "Beat" or "Bar" a new note waits for the next beat (or bar) to redraw the plate, so the figures change in time
+  // instead of with every note of the bass line. Vybra takes a new note once it has held a few frames; until the beat it never does
+  let gateB = -1, gateNote = -1;
+  const figureGate = now => {
+    const every = { beat: 1, bar: 4 }[ST.figureOn?.()], ck = every && ST.clock?.();
+    if (!ck) return true;
+    const b = Math.floor(ck.beat(now) / every);
+    if (b !== gateB) { gateB = b; gateNote = note; } // the window opens on the beat; one new figure per window
+    return (ck.beat(now) / every - b) * every * 60000 / ck.bpm < 120 && note === gateNote;
+  };
   const baseAnalyse = analyse;
   analyse = (...x) => {
     const before = kick; kick = 0; // before: Link's beats (live.js) stay in
+    if (figureGate(performance.now())) { if (candN < 0) candN = 99; } else candN = -1e6;
     const r = baseAnalyse(...x);
     fast.vy = kick; // Vybra's own (late) reading alone, kept for the latency test
     kick = amp > 0 ? Math.max(before * .85, onset(performance.now())) : 0;
@@ -91,7 +162,8 @@ float rnd(uint v) { return float(pcg(v)) / 4294967295.; }`;
   };
 
   // the music: level, bass, mids and highs (each against its own recent peak, so quiet and loud sets both move), the kick, and beats
-  const au = { amp: 0, kick: 0, bass: 0, mid: 0, high: 0, mix: 0, t: 0, dt: 0, beat: 0, beatAt: 0, since: 9 };
+  // snare and hat: 1 on a hit, fading in ~150 ms. beat: the beats counted (Link's, or the tempo heard), else the kicks
+  const au = ST.au = { amp: 0, kick: 0, bass: 0, mid: 0, high: 0, snare: 0, hat: 0, mix: 0, t: 0, dt: 0, beat: 0, beatAt: 0, since: 9 };
   const band = [160, 2000, 1e-6];
   let lastT = performance.now(), kickWas = 0;
   function listen(now) {
@@ -99,13 +171,17 @@ float rnd(uint v) { return float(pcg(v)) / 4294967295.; }`;
     au.amp += (amp - au.amp) * .3; au.kick = kick; au.mix = mix;
     const on = amp > 0;
     au.bass += ((on ? fast.env[0] : 0) - au.bass) * (fast.env[0] > au.bass ? .7 : .15);
-    au.high += ((on ? fast.env[1] : 0) - au.high) * (fast.env[1] > au.high ? .7 : .15);
+    au.high += ((on ? fast.env[2] : 0) - au.high) * (fast.env[2] > au.high ? .7 : .15);
+    const fall = Math.exp(-au.dt * 14);
+    au.snare = on ? Math.max(au.snare * fall, fast.hit[1]) : 0; au.hat = on ? Math.max(au.hat * fall, fast.hit[2]) : 0;
     let e = 0;
     if (on && fd && ac) { const hz = ac.sampleRate / analyser.fftSize; for (let i = Math.ceil(band[0] / hz), n = Math.floor(band[1] / hz); i <= n; i++) e += 10 ** (Math.max(-160, fd[i]) / 10); }
     band[2] = Math.max(e, band[2] * .995, 1e-6);
     const v = on ? Math.sqrt(e / band[2]) : 0;
     au.mid += (v - au.mid) * (v > au.mid ? .5 : .12);
-    if (kick > .5 && kickWas <= .3) { au.beat++; au.beatAt = now; au.since = 0; } // a hit: Link's beats or the music's own
+    const ck = ST.clock?.();
+    if (ck) { const b = Math.floor(ck.beat(now)); if (b !== au.beat) { au.beat = b; au.beatAt = now; au.since = 0; } }
+    else if (kick > .5 && kickWas <= .3) { au.beat++; au.beatAt = now; au.since = 0; } // no tempo known: every kick is a beat
     kickWas = kick;
   }
 
@@ -164,7 +240,7 @@ void main() { vec2 q = vec2(v.x, 1. - v.y); vec3 c = texture(uT, q).rgb * .227 +
     gl.disable(gl.BLEND);
   };
   // the glow a look asks for, moved by the music
-  ST.glow = (W, H, g) => ST.bloom(W, H, g / 100 * (.55 + au.bass * .35 + au.kick * .6));
+  ST.glow = (W, H, g) => ST.bloom(W, H, g / 100 * (.55 + au.bass * .35 + au.kick * .6 + au.snare * .35)); // the snare flashes every visual
 
   /* ---- the morph between two pictures (scenes, visuals): the old one leaves in organic patches whose edges burn brighter,
      drifting and shrinking a little, while the new one is already there. MAX blending: no dim moment halfway */
@@ -341,7 +417,7 @@ void main() { vec2 q = (v - .5) * uS / uZ + .5; vec3 c = texture(uT, q).rgb; flo
         if (el.paused) el.play().catch(() => { });
       }
       const k = au.kick * v.punch / 100;
-      cover(e.t, e.w, e.h, W, H, v.pal, { zoom: 1 + k * .08, bright: 1 + k * .35 });
+      cover(e.t, e.w, e.h, W, H, v.pal, { zoom: 1 + k * .08, bright: 1 + k * .35 + au.snare * v.punch / 100 * .25 });
     },
     stop() { if (vid.cur) media.els[vid.cur]?.el.pause(); },
   };
@@ -392,7 +468,7 @@ void main() {
       const P = use('mos');
       size(W, H); full(P); tex(0, src, P, 'uT');
       gl.uniform4fv(P.u['uR[0]'], mos.rects); gl.uniform1fv(P.u['uF[0]'], mos.fx); gl.uniform1i(P.u.uN, mos.n);
-      gl.uniform2f(P.u.uPx, 1 / W, 1 / H); gl.uniform1f(P.u.uT0, au.t); gl.uniform1f(P.u.uG, v.glitch / 100 * (1 + au.kick)); gl.uniform1f(P.u.uFl, au.kick * v.glitch / 100);
+      gl.uniform2f(P.u.uPx, 1 / W, 1 / H); gl.uniform1f(P.u.uT0, au.t); gl.uniform1f(P.u.uG, v.glitch / 100 * (1 + au.kick + au.hat * .5)); gl.uniform1f(P.u.uFl, au.kick * v.glitch / 100);
       gl.disable(gl.BLEND); tri();
     },
     needsPlate: v => !byId(v.src),
@@ -454,33 +530,63 @@ transformed += normal * (snoise(position * 1.6 + vec3(0., 0., uT)) * uDef + sin(
   function build(v) { // the object for these settings: a primitive or a model, in the chosen look
     for (const m of d3.mats) m.dispose(); d3.mats = [];
     if (d3.obj) { d3.group.remove(d3.obj); d3.obj.traverse(o => o.geometry && !o.userData.keep && !o.geometry.userData.keep && o.geometry.dispose()); }
-    d3.mixer = null;
+    d3.mixer = null; d3.model = null; d3.root = null; d3.r0 = null; d3.clips = [];
     if (GEO[v.shape]) {
       const g = shapeGeo(v.shape), mode = v.look === 'original' ? 'solid' : v.look;
       d3.obj = mode === 'points' ? new T.Points(g, material('points', v.pal)) : new T.Mesh(g, material(mode, v.pal));
     } else {
       const src = d3.models[v.shape];
       if (!src) return false;
-      d3.obj = d3.clone(src.scene);
-      d3.obj.traverse(o => {
+      const model = d3.model = d3.clone(src.scene);
+      model.traverse(o => {
         if (!o.isMesh) return;
         o.userData.keep = true; // the model's geometry belongs to the cached model
         if (v.look === 'points') { const p = new T.Points(o.geometry, material('points', v.pal)); p.position.copy(o.position); p.quaternion.copy(o.quaternion); p.scale.copy(o.scale); o.parent.add(p); o.visible = false; }
         else o.material = Array.isArray(o.material) ? o.material.map(m => material(v.look, v.pal, m)) : material(v.look, v.pal, o.material);
       });
-      const box = new T.Box3().setFromObject(d3.obj), c = box.getCenter(new T.Vector3()), s = 1.9 / Math.max(...box.getSize(new T.Vector3()).toArray(), 1e-6);
-      d3.obj.position.sub(c.multiplyScalar(s)); d3.obj.scale.multiplyScalar(s);
-      if (src.animations.length) { d3.mixer = new T.AnimationMixer(d3.obj); d3.mixer.clipAction(src.animations[0]).play(); }
+      d3.obj = new T.Group(); d3.obj.add(model); // the model inside a pivot: centred and sized in it, whatever its own origin
+      d3.clips = src.animations;
+      // what the animation carries across the floor: the rig's root bone, else the first object an animation moves
+      model.traverse(o => { if (!d3.root && o.isBone && !o.parent?.isBone) d3.root = o; });
+      if (!d3.root) for (const c of d3.clips) for (const tr of c.tracks) d3.root ||= /\.position$/.test(tr.name) && model.getObjectByName(T.PropertyBinding.parseTrackName(tr.name).nodeName);
+      if (d3.clips.length) d3.mixer = new T.AnimationMixer(model);
+      play(v);
     }
     d3.group.add(d3.obj); return true;
   }
+  // the chosen animation ('' the model's first, 'none' standing still, else its number), then the model centred and sized in its first pose
+  function play(v) {
+    d3.anim = v.anim;
+    if (d3.mixer) {
+      d3.mixer.stopAllAction();
+      const clip = v.anim === 'none' ? null : d3.clips[+v.anim || 0] || d3.clips[0]; // a number another model had: its first
+      if (clip) d3.mixer.clipAction(clip).play();
+      d3.mixer.update(0);
+    }
+    const m = d3.model, attached = d3.obj.parent;
+    attached?.remove(d3.obj); d3.obj.scale.setScalar(1); m.position.set(0, 0, 0); d3.obj.updateMatrixWorld(true);
+    let skinned = false; m.traverse(o => { skinned ||= !!o.isSkinnedMesh; });
+    const box = new T.Box3().setFromObject(m, skinned); // skinned: the pose itself, not the bind pose
+    m.position.sub(box.getCenter(new T.Vector3()));
+    d3.obj.scale.setScalar(1.9 / Math.max(...box.getSize(new T.Vector3()).toArray(), 1e-6));
+    attached?.add(d3.obj);
+    d3.r0 = d3.root ? rootAt(new T.Vector3()) : null;
+  }
+  const rootAt = out => { d3.root.updateWorldMatrix(true, false); return d3.obj.worldToLocal(d3.root.getWorldPosition(out)); };
+  // always in the middle: what the animation moves across the floor is moved back every frame; its bounce up and down stays
+  let rootV = null;
+  function follow() {
+    const p = rootAt(rootV ||= new T.Vector3());
+    d3.model.position.x -= p.x - d3.r0.x; d3.model.position.z -= p.z - d3.r0.z;
+  }
+  ST.anims = id => (d3.models[id]?.animations || []).map((c, i) => [String(i), c.name && !/^(mixamo\.com|Take 001|Armature\|?)$/i.test(c.name) ? c.name : `${window.__t('Animation')} ${i + 1}`]);
   // GLB and glTF, OBJ (with its .mtl), FBX: each loader gives { scene, animations }; the folder's other files load by their relative paths
   async function loadModel(id) {
     const m = byId(id);
     if (!m || d3.models[id] !== undefined) return;
     d3.models[id] = null;
     const url = '/__media/' + m.file.split('/').map(encodeURIComponent).join('/'), dir = url.slice(0, url.lastIndexOf('/') + 1), ext = m.file.split('.').pop().toLowerCase();
-    const done = (scene, animations = []) => { d3.models[id] = { scene, animations }; d3.key = ''; };
+    const done = (scene, animations = []) => { d3.models[id] = { scene, animations }; d3.key = ''; ST.onModel?.(); };
     try {
       if (ext === 'glb' || ext === 'gltf') { const g = await new d3.GLTF().loadAsync(url); done(g.scene, g.animations); }
       else if (ext === 'fbx') { const { FBXLoader } = await import('three/addons/loaders/FBXLoader.js'); const o = await new FBXLoader().loadAsync(url); done(o, o.animations); }
@@ -493,8 +599,8 @@ transformed += normal * (snoise(position * 1.6 + vec3(0., 0., uT)) * uDef + sin(
     } catch (e) { console.warn('Model not loaded:', e.message); d3.models[id] = false; }
   }
   looks.shape3d = {
-    name: '3D', main: ['shape', 'look', 'pal', 'react'],
-    ctl: [['shape', 'Shape', 'media', 'knot', 'model'], ['look', 'Look', 'seg', 'wire', [['wire', 'Wire'], ['points', 'Points'], ['solid', 'Solid'], ['facets', 'Facets'], ['original', 'Model']]],
+    name: '3D', main: ['shape', 'anim', 'look', 'pal', 'react'],
+    ctl: [['shape', 'Shape', 'media', 'knot', 'model'], ['anim', 'Animation', 'anim', '', 'shape'], ['look', 'Look', 'seg', 'wire', [['wire', 'Wire'], ['points', 'Points'], ['solid', 'Solid'], ['facets', 'Facets'], ['original', 'Model']]],
       ['pal', 'Colour', 'pal', 'ice'], ['react', 'Music reaction', 'range', 70, 0, 100, '%'], GLOW(45), ['deform', 'Deform', 'range', 30, 0, 100, '%'],
       ['spin', 'Spin', 'range', 30, 0, 100, '%'], ['zoom', 'Zoom', 'range', 100, 50, 200, '%']],
     draw(W, H, v) {
@@ -502,12 +608,16 @@ transformed += normal * (snoise(position * 1.6 + vec3(0., 0., uT)) * uDef + sin(
       if (byId(v.shape)) loadModel(v.shape);
       const key = [v.shape, v.look, v.pal, d3.models[v.shape] ? 1 : 0].join();
       if (key !== d3.key && build(v)) d3.key = key;
+      else if (d3.model && v.anim !== d3.anim) play(v);
       const r = v.react / 100;
       d3.uni.uT.value = au.t * .5; d3.uni.uDef.value = (v.deform / 100) * .06 + au.bass * r * .05; // the shape stays recognisable
-      d3.uni.uRip.value = .06 * r; d3.uni.uWave.value = au.since;
+      d3.uni.uRip.value = .06 * r * (1 + au.snare * 1.5); d3.uni.uWave.value = au.since; // the kick's ripple, stronger with a snare
       d3.group.scale.setScalar(1 + au.kick * r * .1);
       d3.group.rotation.y += au.dt * (.1 + v.spin / 60) * (1 + au.mid * .5 + au.kick * r); d3.group.rotation.x = Math.sin(au.t * .21) * .35;
-      d3.mixer?.update(au.dt * (.6 + au.amp));
+      d3.group.rotation.z = au.hat * r * .02 * Math.sin(au.t * 80); // the hats: a fine shiver
+      const ck = ST.clock?.(); // the animation's pace follows the tempo (120 BPM: as made)
+      d3.mixer?.update(au.dt * (ck ? Math.min(1.6, Math.max(.6, ck.bpm / 120)) : 1) * (.75 + au.amp * .4));
+      if (d3.root && d3.r0) follow();
       d3.cam.aspect = W / H; d3.cam.position.z = 3 / (v.zoom / 100); d3.cam.updateProjectionMatrix();
       d3.hemi.color.setRGB(...palRGB(v.pal, .9)); d3.hemi.groundColor.setRGB(...palRGB(v.pal, .15));
       R3.resetState(); R3.setSize(W, H, false); R3.setClearColor(0x000000, 1); R3.render(d3.scene, d3.cam); R3.resetState();

@@ -52,7 +52,7 @@
   const el = (html) => { const tp = document.createElement('template'); tp.innerHTML = html.trim(); return tp.content.firstElementChild; };
   const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 
-  const refresh = []; // what to redraw when the media library changes
+  const refresh = [], anims = []; // what to redraw when the media library changes; the animation lists, when a model changes or loads
   function control(spec, vals, id, onChange) {
     const [k, label0, kind, , a, b, unit] = spec, label = t(label0), cid = `${id}-${k}`, set = v => { vals[k] = v; persist(); onChange?.(); };
     if (kind === 'range') {
@@ -108,6 +108,20 @@
       refresh.push(show); show();
       return { row, sync: show };
     }
+    if (kind === 'anim') { // the model's own animations (a value of its number; '' its first), shown only when it has any
+      const row = el(`<div class="row"><div class="lbl"><span>${label}</span></div><select id="${cid}" aria-label="${label}"></select></div>`), sel = row.querySelector('select');
+      const show = () => {
+        const opts = ST.anims?.(vals[a]) || [];
+        row.hidden = !opts.length;
+        if (!opts.length) return;
+        const all = [...opts, ['none', t('Still')]], html = all.map(([v, tx]) => `<option value="${esc(v)}">${esc(tx)}</option>`).join('');
+        if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+        sel.value = all.some(([v]) => v === String(vals[k])) ? String(vals[k]) : '0';
+      };
+      sel.onchange = () => set(sel.value);
+      anims.push(show); show();
+      return { row, sync: show };
+    }
   }
   // a pane: the few controls a DJ touches live, the rest folded under "More settings"
   function pane(id, mainRows, moreRows) {
@@ -123,7 +137,11 @@
   presetRow.before(catRow); presetRow.after(hint);
   const panes = {}, syncs = {}, rowOf = id => $(id).closest('.row');
   // Chladni: Vybra's own controls, moved here (their handlers and MIDI mappings keep working)
-  panes.chladni = pane('vs-chladni', [rowOf('mapSeg'), rowOf('cx'), rowOf('soft')],
+  // when the figure may change: with every note of the bass line, or on the beat (or the bar) of Link or of the tempo heard
+  const FIG = { figure: get('vybraLive.figure') || 'beat' };
+  const figCtl = control(['figure', 'Figure changes', 'seg', 'beat', [['note', 'Every note'], ['beat', 'On the beat'], ['bar', 'On the bar']]], FIG, 'v-chladni', () => put('vybraLive.figure', FIG.figure));
+  ST.figureOn = () => FIG.figure;
+  panes.chladni = pane('vs-chladni', [rowOf('mapSeg'), figCtl.row, rowOf('cx'), rowOf('soft')],
     [rowOf('shapeSeg'), rowOf('matSeg'), rowOf('flow'), rowOf('zoom'), rowOf('count'), $('freeze').closest('label')]);
   for (const c of CATS.slice(1)) {
     const main = [], more = []; syncs[c] = [];
@@ -138,7 +156,9 @@
     $('vsCatV').textContent = t(NAMES[CV.vis]);
     hint.textContent = t(looks[CV.vis]?.hint?.(CV.cats[CV.vis]) || '');
     $('reset').style.display = CV.vis === 'chladni' || plateNeeded() ? '' : 'none'; // Reset scatters the sand: only where there is sand
+    anims.forEach(f => f()); // a model's animations follow the model
   }
+  ST.onModel = () => anims.forEach(f => f());
   function setVis(c) {
     if (c === CV.vis || !CATS.includes(c)) return;
     if (CV.vis === 'video') looks.video.stop();

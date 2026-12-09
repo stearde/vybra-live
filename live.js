@@ -39,6 +39,10 @@
     .lv-dots i { width: 100%; height: 6px; border-radius: 3px; background: var(--incasso); box-shadow: var(--incasso-ombra); transition: background .25s, box-shadow .25s; }
     .lv-dots i.on { background: #fff; box-shadow: 0 0 8px #ffffffa0; transition: none; }
     .lv-dots i.on:first-child { background: #ff3b30; box-shadow: 0 0 8px #ff3b30a0; }
+    .lv-inst { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+    .lv-inst i { font: 500 9px/1 "Familjen Grotesk", sans-serif; letter-spacing: .08em; font-style: normal; color: var(--c-muted); padding: 4px 5px 3px; border-radius: 5px; background: var(--incasso); box-shadow: var(--incasso-ombra); transition: color .2s, background .2s; }
+    .lv-inst i.on { color: #000; background: #fff; transition: none; }
+    .lv-inst i:last-child { min-width: 30px; text-align: center; }
     header .sub { display: none; }
     header { position: relative; }
     /* Vybra's READY/LIVE pill only means "a source is on": the tally below means the outputs are on air */
@@ -93,6 +97,15 @@
   $('rLvl').closest('.readout > span').style.display = 'none'; sIn.append($('rLvl').parentElement); // Vybra's level meter, moved: it keeps driving it
   // BEAT: Ableton Link's tempo, and the bar's four beats lighting up (the one in red)
   const sLink = sec(t('BEAT')), rLink = status(sLink), dots = add('span', sLink, { className: 'lv-dots', innerHTML: '<i></i><i></i><i></i><i></i>' });
+  // what is heard in the mix, lit as it plays: kick, snare or clap, hats, bass, and the note the figure follows
+  const inst = add('span', sLink, { className: 'lv-inst', title: t('What Vybra Stage hears in the mix'), innerHTML: `<i>${t('KICK')}</i><i>${t('SNARE')}</i><i>${t('HATS')}</i><i>${t('BASS')}</i><i>—</i>` }), instOn = [0, 0, 0, 0];
+  function instruments() {
+    const au = stage.au; if (!au) return;
+    const v = [au.kick > .5, au.snare > .5, au.hat > .5, au.bass > .55];
+    for (let i = 0; i < 4; i++) if (v[i] !== instOn[i]) { instOn[i] = v[i]; inst.children[i].classList.toggle('on', v[i]); }
+    const n = amp > 0 ? noteName() : '—';
+    if (inst.lastChild.textContent !== n) inst.lastChild.textContent = n;
+  }
   // OUTPUT: what is on air, and the two outputs as switches that say where they go
   const sOut = sec(t('OUTPUT')), rOut = status(sOut), keys = add('div', sOut, { className: 'keys' });
   const kWall = key(keys, 'lvWall', 'Wall', t('Wall output (⌘E)'), 'wall'), kSy = key(keys, 'lvSyphon', 'Syphon', t('Syphon output for Resolume, MadMapper…'), 'syphon');
@@ -218,7 +231,15 @@ onmessage = ({ data: d }) => {
   // one while the sand finds its new lines. Both reach the wall, Syphon and the control screen
   // with Link the faders take one bar to arrive, so the change breathes with the music; without it 1.6 s
   const DISSOLVE = 1400, ease = x => x < .5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2;
-  const glideMs = () => lk?.peers && lk.bpm > 40 ? Math.min(4000, 4 * 60000 / lk.bpm) : 1600;
+  // the beat: Ableton Link's when a DJ app shares it, else the tempo heard in the music (looks.js); null when neither is known.
+  // beat(now) is the beats counted, with the fraction; the two objects are reused, the clock is asked several times a frame
+  const LINK = { link: true, bpm: 0, beat: () => lk.beat + (Date.now() - lk.at) / 60000 * lk.bpm }, HEARD = { link: false, bpm: 0, beat: n => stage.tempo.beat(n) };
+  const clock = stage.clock = () => {
+    if (lk?.peers && lk.bpm > 0) { LINK.bpm = lk.bpm; return LINK; }
+    if (stage.tempo?.locked()) { HEARD.bpm = stage.tempo.bpm; return HEARD; }
+    return null;
+  };
+  const glideMs = () => { const ck = clock(); return ck && ck.bpm > 40 ? Math.min(4000, 4 * 60000 / ck.bpm) : 1600; };
   let glide = null, swap = null, snap = null, snapAt = -1e9, P_SNAP = null, gliding = false, seed = 0;
   stage.cut = f => { const g = swap; swap = () => { g?.(); f(); }; }; // a change that dissolves: it happens right after the next picture is kept
   function keep(W, H) { // the picture just drawn, into a texture (a GPU copy)
@@ -309,7 +330,7 @@ onmessage = ({ data: d }) => {
   const deck = document.createElement('details');
   deck.className = 'card'; deck.id = 'lvDeck'; deck.open = true;
   deck.innerHTML = `<summary>Live</summary><div class="body"><div class="row" id="lvPresetRow"><div class="lbl"><span>${t('Presets · keys 1–8')}</span>
-    <div><button id="lvAuto" title="${t('Next preset every 16 bars, on the downbeat (with Link; without it, every 30 seconds). Picking a preset restarts the count')}">Auto</button>
+    <div><button id="lvAuto" title="${t('Next preset every 16 bars, on the downbeat (Link’s, or the tempo heard in the music; with neither, every 30 seconds). Picking a preset restarts the count')}">Auto</button>
     <button id="lvStore" title="${t('Save the look on screen into a preset: press Save, then the preset (or Shift-click it)')}">${t('Save')}</button></div></div>
     <div id="lvPads"></div></div></div>`;
   aside.prepend(deck);
@@ -371,7 +392,7 @@ onmessage = ({ data: d }) => {
       persistP(); storing = false; picked[cat()] = i; put('vybraLive.picked', JSON.stringify(picked)); paint(); say(t('Saved into preset {n}.', { n: i + 1 })); return;
     }
     autoFrom = -1; autoAt = performance.now(); // a preset picked by hand starts a new phrase
-    if (lk?.peers) { armed = i; paint(); } else recall(i); // with Link the change lands on the next beat, like a cue
+    if (clock()) { armed = i; paint(); } else recall(i); // with a beat (Link's or the music's) the change lands on the next one, like a cue
   }
   padsEl.onclick = e => { const b = e.target.closest('button'); if (b) go(pads.indexOf(b), storing || e.shiftKey); };
   const nextScene = () => recall(((picked[cat()] ?? -1) + 1) % 8);
@@ -437,8 +458,8 @@ onmessage = ({ data: d }) => {
     else if (inputId && track.getSettings().deviceId !== inputId) show(rIn, t('not found: listening to {name}', { name: track.label }), 'warn');
     else if (now - heardAt > 4000) show(rIn, t('no signal: check the booth/rec out'), 'warn');
     else show(rIn, t('listening'));
-    const lk = app.link;
-    show(rLink, !lk ? t('Link unavailable') : !lk.on ? t('Link off') : lk.peers ? `${lk.bpm.toFixed(1)} BPM · ${lk.peers} ${t(lk.peers > 1 ? 'peers' : 'peer')}` : t('no Link peers: turn on Link in the DJ software'), lk?.peers ? '' : 'off');
+    const lk = app.link, heard = stage.tempo?.locked() && t('{bpm} BPM · heard in the music', { bpm: Math.round(stage.tempo.bpm) });
+    show(rLink, lk?.peers ? `${lk.bpm.toFixed(1)} BPM · ${lk.peers} ${t(lk.peers > 1 ? 'peers' : 'peer')}` : heard || (!lk ? t('Link unavailable') : !lk.on ? t('Link off') : t('no Link peers: turn on Link in the DJ software')), lk?.peers || heard ? '' : 'off');
     const o = [app.wall && 'Wall: ' + t(app.wall), app.syphon && `Syphon ${pw && sy.clients ? pw + '×' + ph + ' ' : ''}· ${t(app.syphon)}`].filter(Boolean);
     show(rOut, app.blackout ? 'BLACKOUT' : o.length ? o.join('\n') : t('off: press Wall or Syphon'), app.blackout ? 'bad' : o.length ? '' : 'warn');
     rOut.style.whiteSpace = 'pre-line';
@@ -452,7 +473,7 @@ onmessage = ({ data: d }) => {
   }
 
   /* ---- every frame: outputs, blackout fade, Link beats; the panel a few times a second */
-  let lastBeat = -1, t0 = performance.now(), fr = 0, rate = 1 / 60;
+  let lastBeat = -1, lastLink = null, t0 = performance.now(), fr = 0, rate = 1 / 60;
   L.on('link', d => { lk = d; });
   (function tick(t) {
     const dt = Math.min(.1, (t - t0) / 1000 || 0); t0 = t;
@@ -462,10 +483,13 @@ onmessage = ({ data: d }) => {
     if (glide) glideStep(t);
     if (fade !== fadeTo) fade = fadeTo > fade ? Math.min(fadeTo, fade + dt * 2) : Math.max(fadeTo, fade - dt * 2);
     if (amp > 0) heardAt = t;
-    if (lk?.peers) {
-      const b = Math.floor(lk.beat + (Date.now() - lk.at) / 60000 * lk.bpm);
+    const ck = clock();
+    if (ck) {
+      const b = Math.floor(ck.beat(t));
+      if (ck.link !== lastLink || b < lastBeat - 1) { lastBeat = -1; autoFrom = -1; } // another clock (or the heard one re-locked): count afresh
+      lastLink = ck.link;
       if (lastBeat >= 0 && b > lastBeat) {
-        kick = Math.max(kick, b % 4 ? .6 : 1);
+        if (ck.link) kick = Math.max(kick, b % 4 ? .6 : 1); // Link's beats make the sand jump; the music's own kicks already do
         [...dots.children].forEach((d, i) => d.classList.toggle('on', i === b % 4));
         setTimeout(() => dots.children[b % 4].classList.remove('on'), 120); // a flash: the transition fades it
         if (auto && b % 4 === 0) { // phrases start and end on a downbeat
@@ -478,9 +502,10 @@ onmessage = ({ data: d }) => {
       lastBeat = b; autoAt = t; // if Link drops out, the 30 s count starts from there
     } else {
       if (lastBeat >= 0) for (const d of dots.children) d.classList.remove('on');
-      lastBeat = -1; autoFrom = -1; if (armed >= 0) recall(armed);
+      lastBeat = -1; lastLink = null; autoFrom = -1; if (armed >= 0) recall(armed);
       if (auto) { if (t - autoAt >= AUTO_MS) { autoAt = t; nextScene(); } autoLeft = Math.ceil((AUTO_MS - (t - autoAt)) / 1000) + 's'; }
     }
+    instruments();
     if (++fr % 15 === 0) render();
     requestAnimationFrame(tick);
   })(performance.now());
