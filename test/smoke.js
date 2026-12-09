@@ -145,19 +145,10 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   ok(await page.evaluate(() => S.map === 'originale' && S.shape === 'square'), 'back to scene 1');
   await glCheck('scenes');
 
-  /* recording while on air films the outputs, and saves without a dialog (here into a temporary Movies folder) */
-  const movies = path.join(data, 'Movies');
-  await app.evaluate(({ app }, d) => app.setPath('videos', d), movies);
-  await page.evaluate(() => setSource('tone'));
-  await page.click('#recBtn'); await page.waitForTimeout(2500);
-  const rec = await page.evaluate(() => ({ w: pv.width, h: pv.height }));
-  await page.click('#recBtn'); await page.waitForTimeout(2500);
-  const files = fs.existsSync(path.join(movies, 'Vybra Stage')) ? fs.readdirSync(path.join(movies, 'Vybra Stage')).map(f => [f, fs.statSync(path.join(movies, 'Vybra Stage', f)).size]) : [];
-  const msg = await page.evaluate(() => $('msg').textContent);
-  await glCheck('recording');
-  step('recording while on air', { ...rec, files, msg });
-  ok(Math.abs(rec.w / rec.h - 3.5) < .1 && files.length === 1 && files[0][1] > 10000, 'records the wall picture into Movies › Vybra Stage');
-  ok(/Saved in Movies/.test(msg), 'says where it saved');
+  /* only what a set needs is on screen */
+  const vis = await page.evaluate(() => Object.fromEntries(['rNote', 'rLvl', 'srcSeg', 'title', 'recBtn', 'poster', 'lvBlack', 'lvAuto'].map(id => [id, !!$(id).offsetParent])));
+  step('on screen', vis);
+  ok(!vis.rNote && vis.rLvl && !vis.srcSeg && !vis.title && !vis.recBtn && !vis.poster && vis.lvBlack && vis.lvAuto, 'no poster, recording or source controls; level, blackout and Auto stay');
 
   /* MIDI learn: the panel guides each step */
   await menu('Live', 'MIDI learn'); await page.waitForTimeout(200);

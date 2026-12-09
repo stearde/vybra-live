@@ -23,9 +23,8 @@ The **LIVE panel** on the left always says what is on air, and warns in colour w
 | Auto | the next scene every 16 bars, on the downbeat (MIDI-learnable) |
 | ⌘B | Blackout (also the big button bottom right): fades every output to black and back |
 | ⌘L | MIDI learn: click a slider, button or switch (the LIVE panel's buttons too), then move a knob, fader or pad |
-| Record | films the outputs' picture (up to 5 min) |
 
-- Videos and posters save straight to **Movies › Vybra Stage** and **Pictures › Vybra Stage**: no dialog in the middle of a set.
+- Only what a set needs is on screen: Vybra's other sources, poster maker, recording and note readings are left out, and a file dropped on the plate is ignored (it would switch the source away from the mixer).
 - The Mac does not sleep while on air, and quitting asks first.
 - After a restart (or a crash) the wall, Syphon, the scenes and the listening input come back by themselves.
 
@@ -40,7 +39,7 @@ The **LIVE panel** on the left always says what is on air, and warns in colour w
 npm install          # npm 11 asks to approve the install scripts of electron, abletonlink and node-syphon (it downloads Syphon.framework)
 npm run rebuild      # builds Ableton Link for Electron
 npm start            # runs from source, with ../Vybra as the engine (or double-click "Avvia Vybra Stage.command")
-npm test             # a whole night end to end: input, wall, wide plate, Link peer, Syphon client, scenes, blackout, recording, MIDI learn, display hotplug, restart
+npm test             # a whole night end to end: input, wall, wide plate, Link peer, Syphon client, scenes, Auto, blackout, MIDI learn, display hotplug, restart
 npm run dist         # builds dist/…/Vybra Stage.app with its own copy of Vybra; VYBRA_APP=<its binary> npm test tests it
 ```
 

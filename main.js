@@ -133,16 +133,6 @@ app.whenReady().then(() => {
   const allow = ['media', 'midi', 'midiSysex', 'fullscreen', 'wake-lock', 'screen-wake-lock'];
   session.defaultSession.setPermissionRequestHandler((wc, p, cb) => cb(allow.includes(p)));
   session.defaultSession.setPermissionCheckHandler((wc, p) => allow.includes(p));
-  // videos and posters save straight to Movies/Pictures › Vybra Stage: no Save dialog in the middle of a set
-  session.defaultSession.on('will-download', (e, item) => {
-    const name = item.getFilename(), kind = /\.(png|jpe?g)$/i.test(name) ? 'pictures' : 'videos';
-    const folder = path.join(app.getPath(kind), 'Vybra Stage');
-    fs.mkdirSync(folder, { recursive: true });
-    let file = path.join(folder, name);
-    for (let i = 2; fs.existsSync(file); i++) file = path.join(folder, name.replace(/(\.\w+)$/, ` ${i}$1`));
-    item.setSavePath(file);
-    item.once('done', (ev, state) => send('saved', state === 'completed' ? `Saved in ${kind === 'videos' ? 'Movies' : 'Pictures'} › Vybra Stage › ${path.basename(file)}` : `Not saved (${state}).`));
-  });
 
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 1100, minHeight: 700, backgroundColor: '#060607', title: 'Vybra Stage',

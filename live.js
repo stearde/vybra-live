@@ -20,7 +20,9 @@
     #live .keys button { height: 32px; border-radius: 9px; font-size: 12px; letter-spacing: 0; }
     #live .keys button.on { background: var(--chrome); color: #000; }
     #live .keys #lvLearn { grid-column: span 2; }
-    #viewSeg { display: none; } /* the scene decides the look: no plate/poster switch */
+    /* only what a set needs. Hidden, not removed: Vybra's engine still writes to these. The scene decides the look (no plate/poster switch);
+       no analysis readings but the level, no other sources than the mixer, no poster, no recording */
+    #viewSeg, .readout > span:has(#rNote, #rHz, #rMode, #rTim), #recBtn, #poster { display: none; }
     #lvBlack { flex: 1; height: 48px; border-radius: 999px; font-weight: 600; font-size: 15px; }
     #lvBlack.on { background: #ff3b30; color: #fff; box-shadow: none; }
     #lvDeck .lbl button { height: 26px; padding: 0 12px; border-radius: 8px; font-size: 11px; }
@@ -150,16 +152,7 @@
     gl.bindVertexArray(noVao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.BLEND);
   }
   L.on('blackout', v => { fadeTo = v ? 1 : 0; });
-  L.on('saved', t => window.say(t, /^Not/.test(t))); // Vybra's own message line
 
-  // Vybra's Record button films the outputs' picture (at most 1080p), not a poster that no longer moves
-  function outToPv() {
-    const [W, H] = outSize() || [cv.width, cv.width], s = Math.min(1, 1920 / W, 1080 / H), w = Math.round(W * s) & ~1, h = Math.round(H * s) & ~1;
-    if (pv.width !== w || pv.height !== h) { pv.width = w; pv.height = h; }
-    pv.getContext('2d').drawImage(glc, 0, 0, w, h);
-  }
-  const baseCompose = composePoster;
-  composePoster = (c, k, ds) => c === pv ? outToPv() : baseCompose(c, k, ds);
 
   let drawnAt = 0;
   renderPlate = () => {
@@ -175,7 +168,6 @@
     if (fade > .001) blackLayer();
     if (sy.on && sy.clients) readOut(W, H);
     if (wall) wall.cx.drawImage(glc, 0, 0);
-    if (recorder) outToPv();
     const s = cv.width, k = s / Math.max(W, H); // the control screen shows the output's picture, letterboxed
     cx2.fillStyle = '#000'; cx2.fillRect(0, 0, s, s);
     cx2.drawImage(glc, (s - W * k) / 2, (s - H * k) / 2, W * k, H * k);
@@ -206,9 +198,12 @@
   const body = deck.lastChild, padsEl = $('lvPads');
   body.append($('mapSeg').closest('.row'), ...['sens', 'cx', 'soft', 'flow', 'zoom'].map(k => $(k).closest('.row')), $('freeze').closest('label'));
   cards.forEach(c => c.open = false); // everything else is one click away, out of the way
+  cards[0].style.display = cards[4].style.display = 'none'; // Source (the mixer comes from the Audio input menu) and Poster
+  $('hint').textContent = 'Choose the mixer in the Audio input menu';
+  // a file dropped on the plate would switch the source away from the mixer mid-set (and must not open in the window either)
+  for (const ev of ['dragover', 'drop']) document.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); }, true);
   cards[3].querySelector('summary').textContent = 'Style';
   cards[3].querySelector('.desc').textContent = 'Fine tuning of the look on the outputs.';
-  cards[4].querySelector('.body').append($('poster')); // a still of the figure, when you want one; not the main action during a set
 
   padsEl.innerHTML = scenes.map((_, i) => `<button id="lvScene${i + 1}" aria-label="Scene ${i + 1}"><i>${i + 1}</i><span></span></button>`).join('');
   const pads = [...padsEl.children];
@@ -296,7 +291,7 @@
   function render() {
     const now = performance.now(), chosen = devs.find(d => d.deviceId === inputId)?.label;
     if (S.src && S.src !== 'mic') show(rIn, `${{ file: 'Track', tone: 'Test tone', yt: 'YouTube' }[S.src]}: not the mixer`, 'warn');
-    else if (S.src !== 'mic') show(rIn, chosen ? `${chosen} · not listening (press Mic)` : 'Choose the mixer: Audio input menu, top bar', 'warn');
+    else if (S.src !== 'mic') show(rIn, chosen ? `${chosen} · not listening: pick it again in Audio input` : 'Choose the mixer: Audio input menu, top bar', 'warn');
     else if (!track || track.readyState !== 'live') show(rIn, `${chosen || 'Input'} lost: plug it back in`, 'bad');
     else if (inputId && track.getSettings().deviceId !== inputId) show(rIn, `${track.label} (${chosen || 'chosen input'} not found)`, 'warn');
     else if (now - heardAt > 4000) show(rIn, `${track.label} · no signal: check the booth/rec out`, 'warn');
