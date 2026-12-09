@@ -90,6 +90,15 @@
     #lvMenu button:hover:not(:disabled), #lvMenu button:focus-visible { background: #ffffff1f; outline: none; }
     #lvMenu button:disabled { opacity: .35; }
     #lvMenu kbd { font: inherit; font-size: 11px; color: var(--c-sec); }
+    #lvKeys { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; background: #000a; }
+    #lvKeys[hidden] { display: none; }
+    #lvKeys > div { width: min(560px, 92vw); max-height: 86vh; overflow: auto; padding: 18px 20px; border-radius: 14px; background: #1b1c1ff7; box-shadow: 0 14px 40px #000d, inset 0 0 0 1px #ffffff1c; font-size: 13px; }
+    #lvKeys h3 { margin: 14px 0 6px; font-size: 11px; letter-spacing: .1em; color: var(--c-sec); font-weight: 500; }
+    #lvKeys h3:first-child { margin-top: 0; }
+    #lvKeys p { margin: 0; display: flex; justify-content: space-between; align-items: center; min-height: 30px; gap: 12px; }
+    #lvKeys kbd, #lvKeys p button { font: inherit; font-size: 12px; min-width: 44px; height: 26px; padding: 0 8px; border-radius: 6px; background: #ffffff12; box-shadow: inset 0 0 0 1px #ffffff24; color: #fff; display: inline-grid; place-items: center; }
+    #lvKeys p button.wait { box-shadow: inset 0 0 0 1px var(--c-acc, #fff); }
+    #lvKeys small { display: block; margin-top: 12px; color: var(--c-sec); }
     #lvMenu hr { border: 0; height: 1px; background: #ffffff14; margin: 4px 6px; }
     .lv-rename { position: fixed; z-index: 60; font: inherit; font-size: 12px; padding: 0 8px; border-radius: 9px; border: 0; background: #000; color: #fff; box-shadow: 0 0 0 2px #fff; }
     #lvPads button.on { box-shadow: 0 0 0 2px var(--c-bg), 0 0 0 4px #fff; }
@@ -384,7 +393,8 @@ onmessage = ({ data: d }) => {
   deck.className = 'card'; deck.id = 'lvDeck'; deck.open = true;
   deck.innerHTML = `<summary>Live</summary><div class="body"><div class="row" id="lvPresetRow"><div class="lbl"><span>${t('Presets · keys 1–8')}</span>
     <div><button id="lvAuto" title="${t('Next preset every 16 bars, on the downbeat (Link’s, or the tempo heard in the music; with neither, every 30 seconds), and right on a drop, when the kick comes back after a break. Picking a preset restarts the count')}">Auto</button>
-    <button id="lvStore" title="${t('Save the look on screen into a preset: press Save, then the preset (or Shift-click it)')}">${t('Save')}</button></div></div>
+    <button id="lvStore" title="${t('Save the look on screen into a preset: press Save, then the preset (or Shift-click it)')}">${t('Save')}</button>
+    <button id="lvKeysBtn" title="${t('Every shortcut, and the keys you can change (?)')}" aria-label="${t('Shortcuts')}">?</button></div></div>
     <div id="lvPads"></div></div></div>`;
   aside.prepend(deck);
   const body = deck.lastChild, padsEl = $('lvPads');
@@ -554,16 +564,61 @@ onmessage = ({ data: d }) => {
     if (e.code === 'Escape') return say('');
     if (e.code === 'Backspace' || e.code === 'Delete') { delete s.key; persistP(); paint(); return say(t('“{name}” has no shortcut now.', { name: padName(s) })); }
     if (/^Digit[1-8]$/.test(e.code) || e.code === 'Tab' || e.metaKey || e.ctrlKey) return say(t('{key} is taken: keys 1–8 pick the first eight presets, ⌘ keys are the menu’s.', { key: keyName(e.code) }));
+    const act = actFor(e.code);
+    if (act) return say(t('{key} is {what}’s: change it in the shortcuts list (?) first.', { key: keyName(e.code), what: t(act[1]) }));
     for (const ps of Object.values(presets)) for (const p of ps) if (p?.key === e.code) delete p.key;
     s.key = e.code; persistP(); paint();
     say(t('{key} → “{name}”, from any visual.', { key: keyName(e.code), name: padName(s) }));
   }
   const nextScene = () => recall(((picked[cat()] ?? -1) + 1) % list().length);
+  const prevScene = () => recall(((picked[cat()] ?? 0) - 1 + list().length) % list().length);
+  /* ---- shortcuts that do something on stage, each on a key you can change (kept in vybraLive.keys). A preset's own key wins */
+  const fxKey = f => () => $(`v-fx-${f}-on`)?.click();
+  const ACTS = [['prev', 'Previous preset', 'ArrowLeft', prevScene], ['next', 'Next preset', 'ArrowRight', nextScene],
+    ['auto', 'Auto on and off', 'Digit0', () => $('lvAuto').click()], ['save', 'Save into a preset', 'KeyS', () => $('lvStore').click()],
+    ['tap', 'Tap the tempo', 'KeyT', () => $('lvTap').onpointerdown()], ['one', 'The bar starts here', 'KeyD', () => oneNow()],
+    ['mirror', 'Mirror', 'KeyM', fxKey('mirror')], ['radial', 'Radial', 'KeyK', fxKey('radial')], ['ascii', 'ASCII', 'KeyA', fxKey('ascii')],
+    ['blobs', 'Blob tracking', 'KeyB', fxKey('blobs')], ['black', 'Blackout', 'KeyX', () => $('lvBlack').click()]];
+  let actKeys = {};
+  try { actKeys = JSON.parse(get('vybraLive.keys') || '{}'); } catch { }
+  const keyOf = id => id in actKeys ? actKeys[id] : ACTS.find(a => a[0] === id)[2];
+  const actFor = code => ACTS.find(a => keyOf(a[0]) === code);
+  const keysEl = Object.assign(document.createElement('div'), { id: 'lvKeys', hidden: true });
+  keysEl.setAttribute('role', 'dialog'); keysEl.setAttribute('aria-label', t('Shortcuts')); document.body.append(keysEl);
+  let rebinding = null;
+  function showKeys() {
+    const row = (what, k) => `<p><span>${what}</span><kbd>${k}</kbd></p>`;
+    const own = Object.entries(presets).flatMap(([c, ps]) => (ps || []).filter(p => p?.key).map(p => row(`${padName(p).replace(/[<&]/g, x => x === '<' ? '&lt;' : '&amp;')} <small style="display:inline;margin:0">· ${t(c === 'chladni' ? 'Chladni' : stage.looks?.[c]?.name || c)}</small>`, keyName(p.key))));
+    keysEl.innerHTML = `<div><h3>${t('ON STAGE · CLICK A KEY TO CHANGE IT')}</h3>` +
+      ACTS.map(([id, what]) => `<p><span>${t(what)}</span><button data-k="${id}" class="${rebinding === id ? 'wait' : ''}">${rebinding === id ? t('press a key') : keyName(keyOf(id)) || '—'}</button></p>`).join('') +
+      `<h3>${t('PRESETS')}</h3>` + row(t('The first eight presets of this visual'), '1–8') + row(t('Save into one of them'), '⇧ 1–8') + row(t('Another visual'), '⌘ 1–6') +
+      (own.length ? `<h3>${t('PRESETS WITH THEIR OWN KEY')}</h3>` + own.join('') : '') +
+      `<h3>${t('THE APP')}</h3>` + row('Blackout', '⌘B') + row(t('Wall output'), '⌘E') + row('MIDI learn', '⌘L') + row(t('Settings…'), '⌘,') + row(t('This list'), '?') +
+      `<small>${t('Backspace while a key waits takes the key away; Esc leaves it as it was.')}</small></div>`;
+    keysEl.hidden = false;
+  }
+  const closeKeys = () => { keysEl.hidden = true; rebinding = null; };
+  keysEl.onclick = e => { const b = e.target.closest('button[data-k]'); if (b) { rebinding = b.dataset.k; showKeys(); } else if (e.target === keysEl) closeKeys(); };
+  $('lvKeysBtn').onclick = showKeys;
+  function rebind(e) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (/^(Shift|Meta|Alt|Control|OS|CapsLock)/.test(e.code)) return;
+    const id = rebinding; rebinding = null;
+    if (e.code === 'Escape') return showKeys();
+    if (/^Digit[1-8]$/.test(e.code) || e.code === 'Tab' || e.metaKey || e.ctrlKey) { say(t('{key} is taken: keys 1–8 pick the first eight presets, ⌘ keys are the menu’s.', { key: keyName(e.code) })); return showKeys(); }
+    const code = e.code === 'Backspace' || e.code === 'Delete' ? '' : e.code;
+    if (code) { for (const a of ACTS) if (a[0] !== id && keyOf(a[0]) === code) actKeys[a[0]] = ''; for (const ps of Object.values(presets)) for (const p of ps || []) if (p?.key === code) delete p.key; persistP(); paint(); }
+    actKeys[id] = code; put('vybraLive.keys', JSON.stringify(actKeys)); showKeys();
+  }
+  stage.actKey = code => !!actFor(code);
   $('lvAuto').onclick = () => { auto = !auto; put('vybraLive.auto', auto ? '1' : ''); autoFrom = -1; autoAt = performance.now(); autoLeft = PHRASE; render(); };
   $('lvStore').onclick = () => { storing = !storing; paint(); say(storing ? t('Now tap the preset to save the look on screen into.') : ''); };
   // 1–8: a preset of this visual; ⌘1–6: another visual; Shift: save. A preset's own key: this visual's first, then any other's
   document.addEventListener('keydown', e => {
     if (capturing >= 0) return takeKey(e);
+    if (rebinding) return rebind(e);
+    if (!keysEl.hidden) { if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); closeKeys(); } return; }
+    if (e.key === '?' && !e.target.matches?.('input:not([type=range]):not([type=checkbox]), select, textarea')) { e.preventDefault(); return showKeys(); }
     if (!menu.hidden) { if (e.key === 'Escape') { e.preventDefault(); closeMenu(); } return; }
     if (e.ctrlKey || e.altKey || e.target.matches?.('input:not([type=range]):not([type=checkbox]), select, textarea')) return;
     const n = /^Digit([1-8])$/.exec(e.code);
@@ -578,6 +633,8 @@ onmessage = ({ data: d }) => {
       const i = presets[c]?.findIndex(s => s?.key === e.code) ?? -1;
       if (i >= 0) { e.preventDefault(); go(i, c === cat() && (storing || e.shiftKey), c); return; }
     }
+    const a = !e.shiftKey && actFor(e.code);
+    if (a) { e.preventDefault(); a[3](); }
   }, true);
   paint();
 

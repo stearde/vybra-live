@@ -41,13 +41,13 @@ The **left bar** always says what is on air, and warns in colour when something 
 - **Chladni** (⌘1): the sand plate.
 - **Particles** (⌘2): a cloud in a shape (sphere, torus, cube, rings, galaxy) that the bass bends; every kick sends a shock wave through it.
 - **Nebula** (⌘3): streaks bursting from a core on the kick.
-- **3D** (⌘4): a shape (sphere, knot, torus, cube, crystal, flower, star, shell, spring, Möbius) or your own model (**GLB, glTF, OBJ, FBX**, animations included: pick one, they crossfade, and they loop on the beat, the bar or freely), as wireframe, points, solid, facets or its own materials; the bass bends it, the kick ripples it. Position, size, tilt and roll, and up to 25 copies in a line, grid, circle or spiral, the kick travelling through them as a wave.
+- **3D** (⌘4): a shape (sphere, knot, torus, cube, crystal, flower, star, shell, spring, Möbius) or your own model (**GLB, glTF, OBJ, FBX**, animations included: pick one, they crossfade, and they loop on the beat, the bar or freely), as wireframe, points, solid, facets or its own materials; the bass bends it, the kick ripples it. Position, size, tilt and roll, and up to 25 copies in a line, grid, circle or spiral, the kick travelling through them as a wave. The built-in shapes come in four levels of detail (up to Ultra), coloured flat, by height, depth or light, or in bands that move with the beat; as points, their size and scatter are yours.
 - **Mosaic** (⌘5): a glitch collage of blocks over a clip, an image or the plate, reshuffled on the beat, bar or phrase.
-- **Video** (⌘6): your clips, played by the music: louder runs faster, the kick punches in, it jumps on the beat, bar or phrase, sometimes plays backwards, and moves to the next clip.
+- **Video** (⌘6): your clips, played by the music: louder runs faster, the kick punches in, it jumps on the beat, bar or phrase, sometimes plays backwards, stutters on the snare, and moves to the next clip, in turn or at random, with a cut or a fade. It can jump to the start or anywhere, and its speed can follow the tempo. The next clip loads ahead, so a change never shows black.
 
-Each visual has a **Glow** that swells with the bass and flashes on the kick. **Add…** next to a media menu copies a file into the app's library (videos: mp4, mov, m4v, webm; images: jpg, png, webp, gif; 3D: glb, gltf, obj, fbx; a .gltf's .bin and textures and an .obj's .mtl and textures come along). A preset remembers which one it shows.
+Each visual has a **Glow** that swells with the bass and flashes on the kick, and listens to the instruments the app hears (YAMNet, see Credits): the voice brings up the glow, a synth turns the colours, strings and brass swell the picture, each with its own amount under More settings. **Add…** next to a media menu copies a file into the app's library (videos: mp4, mov, m4v, webm; images: jpg, png, webp, gif; 3D: glb, gltf, obj, fbx; a .gltf's .bin and textures and an .obj's .mtl and textures come along). A preset remembers which one it shows.
 
-The **FX** card works over any visual, and every FX moves with the music: **Mirror** (the axis sways, the kick punches in), **Radial mirror** (turns faster and twists on the kick), **ASCII** (denser and brighter on the kick) and **Blob tracking** (boxes on the bright shapes, labelled with their place, joined by lines).
+The **FX** card works over any visual, and every FX moves with the music: **Mirror** (the axis sways, the kick punches in), **Radial mirror** (turns faster and twists on the kick), **ASCII** (denser and brighter on the kick; classic, block, dot or binary characters, and a character only changes when its brightness really does) and **Blob tracking** (boxes on the bright shapes, labelled, joined by lines; each box is followed from frame to frame, eased, kept a moment when it flickers away, and shown only once it has been seen a few times).
 
 | Key | Does |
 |---|---|
@@ -56,6 +56,11 @@ The **FX** card works over any visual, and every FX moves with the music: **Mirr
 | 1–8 | The visual's first eight presets (Shift: save the look on screen into that preset) |
 | a preset's own key | that preset, from any visual (right-click a preset › Shortcut…) |
 | ⌘, | Settings: language, tour |
+| ? | Every shortcut. Click one of the keys below to change it |
+| ← → | Previous / next preset |
+| 0 · S · T · D | Auto on/off · Save · Tap the tempo · The bar starts here |
+| M · K · A · B | Mirror · Radial · ASCII · Blob tracking |
+| X | Blackout |
 | Auto | the next preset every 16 bars, on the downbeat, and on a drop (MIDI-learnable) |
 | ⌘B | Blackout (also the big button bottom right): fades every output to black and back |
 | ⌘L | MIDI learn: click a slider, button or switch (the LIVE panel's buttons too), then move a knob, fader or pad |

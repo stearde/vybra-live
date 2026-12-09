@@ -204,7 +204,7 @@
   function drawVis(c, W, H) {
     const look = looks[c], v = CV.cats[c];
     if (!look || failed[c]) ST.plate(W, H);
-    else try { look.draw(W, H, v); if (v.glow) ST.glow(W, H, v.glow); } catch (e) { failed[c] = true; console.error(`${NAMES[c]} failed:`, e); ST.plate(W, H); }
+    else try { look.draw(W, H, v); ST.sway(W, H, v); const g = (v.glow || 0) + ST.voiceGlow(v); if (g > .5) ST.glow(W, H, g); } catch (e) { failed[c] = true; console.error(`${NAMES[c]} failed:`, e); ST.plate(W, H); }
   }
   ST.render = (W, H) => {
     const now = performance.now();
