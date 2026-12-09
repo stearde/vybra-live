@@ -122,7 +122,7 @@
         if (!opts.length) return;
         const all = [...opts, ['none', t('Still')]], html = all.map(([v, tx]) => `<option value="${esc(v)}">${esc(tx)}</option>`).join('');
         if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
-        sel.value = all.some(([v]) => v === String(vals[k])) ? String(vals[k]) : '0';
+        sel.value = all.some(([v]) => v === String(vals[k])) ? String(vals[k]) : all[0][0];
       };
       sel.onchange = () => set(sel.value);
       anims.push(show); show();

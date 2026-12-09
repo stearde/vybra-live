@@ -778,7 +778,7 @@ transformed += vn * (snoise(transformed * 1.6 + vec3(0., 0., uT)) * uDef + sin(t
       });
       d3.clips = src.animations;
       d3.make = () => {
-        const model = d3.items.length ? d3.clone(proto) : proto, obj = new T.Group(); obj.add(model); // inside a pivot: centred in it, whatever its origin
+        const model = d3.clone(proto), obj = new T.Group(); obj.add(model); // a fresh copy of the model at rest; inside a pivot, centred in it
         // what the animation carries across the floor: the rig's root bone, else the first object an animation moves
         let root = null; model.traverse(o => { if (!root && o.isBone && !o.parent?.isBone) root = o; });
         if (!root) for (const c of d3.clips) for (const tr of c.tracks) root ||= /\.position$/.test(tr.name) && model.getObjectByName(T.PropertyBinding.parseTrackName(tr.name).nodeName) || null;
@@ -804,14 +804,15 @@ transformed += vn * (snoise(transformed * 1.6 + vec3(0., 0., uT)) * uDef + sin(t
   }
   // the chosen animation ('' the model's first, 'none' standing still, else its number). A new choice crossfades from the old one;
   // the first one also centres and sizes the model in its first pose
+  // 'none' (Still) holds the pose it is in: the clip stays, stopped
   function play(v) {
-    const first = d3.anim === undefined, clip = v.anim === 'none' ? null : d3.clips[+v.anim || 0] || d3.clips[0]; // a number another model had: its first
-    d3.anim = v.anim;
+    const first = d3.anim === undefined, clips = d3.clips.filter(c => c.duration > .001), c = d3.clips[+v.anim], clip = v.anim !== '' && c?.duration > .001 ? c : clips[0] || null; // a number another model had: its first
+    d3.anim = v.anim; d3.still = v.anim === 'none';
     for (const it of d3.items) {
       if (!it.mixer) continue;
       const next = clip && it.mixer.clipAction(clip);
       if (first || !it.action) { it.mixer.stopAllAction(); next?.reset().play(); }
-      else if (next !== it.action) { if (next) { next.reset().play(); it.action.crossFadeTo(next, .5, false); } else it.action.fadeOut(.5); }
+      else if (next !== it.action && next) { next.reset().play(); it.action.crossFadeTo(next, .5, false); }
       it.action = next; it.mixer.update(0);
     }
     const it = d3.items[0];
@@ -848,7 +849,8 @@ transformed += vn * (snoise(transformed * 1.6 + vec3(0., 0., uT)) * uDef + sin(t
     });
     return 1 / Math.max(1, (ex + 1) / (1.1 * ar), (ey + 1) / 1.1);
   }
-  ST.anims = id => (d3.models[id]?.animations || []).map((c, i) => [String(i), c.name && !/^(mixamo\.com|Take 001|Armature\|?)$/i.test(c.name) ? c.name : `${window.__t('Animation')} ${i + 1}`]);
+  // a model's clips; an empty one (many FBX exports carry a "Take 001" of no length) isn't listed
+  ST.anims = id => (d3.models[id]?.animations || []).map((c, i) => [String(i), c.name && !/^(mixamo\.com|Take 001|Armature\|?)$/i.test(c.name) ? c.name : `${window.__t('Animation')} ${i + 1}`, c.duration > .001]).filter(x => x.pop());
   // GLB and glTF, OBJ (with its .mtl), FBX: each loader gives { scene, animations }; the folder's other files load by their relative paths
   async function loadModel(id) {
     const m = byId(id);
@@ -915,7 +917,8 @@ transformed += vn * (snoise(transformed * 1.6 + vec3(0., 0., uT)) * uDef + sin(t
         // it follows the tempo. A copy runs a little behind the one before
         const a = it.action, D = a?.getClip().duration;
         if (!it.mixer) return;
-        if (a && D > 0 && ck && v.sync !== 'free') {
+        if (a && (d3.still || !(D > .001))) { a.timeScale = 0; it.mixer.update(au.dt); } // still, or a clip with no length (looping that gave NaN)
+        else if (a && ck && v.sync !== 'free') {
           const unitB = { bar: 4, '2bars': 8 }[v.sync] || 1, beats = unitB * 2 ** Math.max(0, Math.round(Math.log2(D / spd / (60 / ck.bpm) / unitB)));
           const ph = (((ck.beat(now) - i * lagB) / beats) % 1 + 1) % 1;
           a.timeScale = 0; a.time = ph * D; it.mixer.update(au.dt);
