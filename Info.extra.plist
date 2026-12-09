@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Last Straw listens to the mixer's booth or rec output to draw the sound on the plate.</string>
+  <string>Vybra Stage listens to the mixer's booth or rec output to draw the sound on the plate.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Last Straw joins the Ableton Link session of the DJ software on this network to follow its tempo.</string>
+  <string>Vybra Stage joins the Ableton Link session of the DJ software on this network to follow its tempo.</string>
   <key>NSCameraUsageDescription</key>
-  <string>Last Straw does not use the camera.</string>
+  <string>Vybra Stage does not use the camera.</string>
 </dict>
 </plist>

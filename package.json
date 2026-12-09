@@ -8,7 +8,7 @@
     "start": "electron .",
     "rebuild": "electron-rebuild -f -w abletonlink",
     "test": "node test/smoke.js",
-    "dist": "rm -rf build dist && mkdir -p build/vybra && cp ../Vybra/index.html build/vybra/ && cp -R ../Vybra/fonts build/vybra/ && electron-packager . 'Last Straw' --platform=darwin --arch=arm64 --out=dist --asar.unpackDir='node_modules/node-syphon/dist' --overwrite --icon=icon.icns --app-bundle-id=com.stearde.laststraw --extend-info=Info.extra.plist --extra-resource=build/vybra --ignore='^/(test|build|dist)(/|$)' --ignore='[.]command$' && codesign --force --deep --sign - 'dist/Last Straw-darwin-arm64/Last Straw.app'"
+    "dist": "rm -rf build dist && mkdir -p build/vybra && cp ../Vybra/index.html build/vybra/ && cp -R ../Vybra/fonts build/vybra/ && electron-packager . 'Vybra Stage' --platform=darwin --arch=arm64 --out=dist --asar.unpackDir='node_modules/node-syphon/dist' --overwrite --icon=icon.icns --app-bundle-id=com.stearde.vybrastage --extend-info=Info.extra.plist --extra-resource=build/vybra --ignore='^/(test|build|dist)(/|$)' --ignore='[.]command$' && codesign --force --deep --sign - 'dist/Vybra Stage-darwin-arm64/Vybra Stage.app'"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.1",
@@ -25,5 +25,5 @@
     "electron@45.6.1": true,
     "node-syphon@1.6.0": true
   },
-  "productName": "Last Straw"
+  "productName": "Vybra Stage"
 }

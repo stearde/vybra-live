@@ -25,6 +25,8 @@
     #lvBlack.on { background: #ff3b30; color: #fff; box-shadow: none; }
     #lvDeck .lbl button { height: 26px; padding: 0 12px; border-radius: 8px; font-size: 11px; }
     #lvDeck .lbl button.on { background: #fff; color: #000; }
+    #lvDeck .lbl div { display: flex; gap: 6px; }
+    #lvAuto { min-width: 70px; } /* the count changes; the button doesn't jump */
     #lvPads { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
     #lvPads button { height: 60px; padding: 7px 8px; border-radius: 11px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
       color: #fff; font-size: 12px; text-shadow: 0 1px 2px #000; box-shadow: inset 0 0 0 1px #ffffff1f, 0 2px 4px #0000008c; }
@@ -34,13 +36,9 @@
     @keyframes lvArm { 50% { box-shadow: 0 0 0 2px var(--c-bg), 0 0 0 4px #ffffff40; } }
     #lvDeck.storing #lvPads button { outline: 2px dashed #ffffffb0; outline-offset: 2px; }
     #lvDeck .maps button { height: 40px; }
-    .logo { background: linear-gradient(180deg, #f7f8f9 0%, #e3e5e8 38%, #c5c8cc 70%, #b3b7bc 100%); } /* the app icon's light chrome: the camel reads on it */
-    .logo svg { width: 30px; height: auto; }
     .lv-target { outline: 2px solid #ff3b30 !important; outline-offset: 3px; }
     .lv-learn :is(input[type=range], input[type=checkbox], button, .chk) { cursor: crosshair; }` });
-  // the app's own name and camel in the header; the engine underneath is still Vybra
-  document.querySelector('.logo').innerHTML = window.appLogo;
-  document.querySelector('h1').firstChild.textContent = 'Last Straw ';
+  document.querySelector('h1').firstChild.textContent = 'Vybra Stage '; // Vybra's own logo stays
   const panel = add('div', document.querySelector('.readout'), { id: 'live' });
   const row = label => add('b', add('span', panel, { textContent: label }), { textContent: '—' });
   const rIn = row('INPUT'), rLink = row('LINK'), rOut = row('OUTPUT'), rMidi = row('MIDI');
@@ -94,7 +92,7 @@
     const w = window.open('', 'vybra-wall');
     if (!w) return;
     const d = w.document, c = d.createElement('canvas');
-    d.title = 'Last Straw Wall';
+    d.title = 'Vybra Stage Wall';
     d.body.style.cssText = 'margin:0;background:#000;overflow:hidden;cursor:none';
     c.style.cssText = 'display:block;width:100vw;height:100vh';
     d.body.append(c);
@@ -193,12 +191,16 @@
     sc('ambra', 95, 30, 130, 85, 0, 55, 'circle'), sc('static', 60, 45, 220, 30, 70, 70), sc('oranje', 80, 40, 150, 60, 20, 50, 'circle'), sc('mono', 55, 50, 200, 30, 0, 80)];
   try { const saved = JSON.parse(get('vybraLive.scenes') || '[]'); saved.forEach((s, i) => { if (s && i < 8) scenes[i] = s; }); } catch { }
   let scene = +(get('vybraLive.scene') ?? -1), armed = -1, storing = false;
+  // Auto: the next scene every 16 bars (a phrase in dance music), on the downbeat when Link gives the beat, else every 30 s
+  const PHRASE = 16, AUTO_MS = 30000;
+  let auto = get('vybraLive.auto') === '1', autoFrom = -1, autoAt = performance.now(), autoLeft = PHRASE; // autoFrom: the Link beat the phrase began on
 
   const aside = document.querySelector('aside'), cards = [...aside.querySelectorAll('details.card')];
   const deck = document.createElement('details');
   deck.className = 'card'; deck.id = 'lvDeck'; deck.open = true;
   deck.innerHTML = `<summary>Live</summary><div class="body"><div class="row"><div class="lbl"><span>Scenes · keys 1–8</span>
-    <button id="lvStore" title="Save the look on screen into a scene: press Save, then the scene (or Shift-click a scene)">Save</button></div>
+    <div><button id="lvAuto" title="Next scene every 16 bars, on the downbeat (with Link; without it, every 30 seconds). Picking a scene restarts the count">Auto</button>
+    <button id="lvStore" title="Save the look on screen into a scene: press Save, then the scene (or Shift-click a scene)">Save</button></div></div>
     <div id="lvPads"></div></div></div>`;
   aside.prepend(deck);
   const body = deck.lastChild, padsEl = $('lvPads');
@@ -235,9 +237,12 @@
       scenes[i] = { name: S.map === 'originale' ? MAT[S.mat].name : MAPS[S.map].name, shape: S.shape, mat: S.mat, plate: S.plate, grain: S.grain, map: S.map, ...Object.fromEntries(SLIDERS.map(k => [k, S[k]])) };
       put('vybraLive.scenes', JSON.stringify(scenes)); storing = false; scene = i; paint(); say(`Saved into scene ${i + 1}.`); return;
     }
+    autoFrom = -1; autoAt = performance.now(); // a scene picked by hand starts a new phrase
     if (lk?.peers) { armed = i; paint(); } else recall(i); // with Link the change lands on the next beat, like a cue
   }
   padsEl.onclick = e => { const b = e.target.closest('button'); if (b) go(pads.indexOf(b), storing || e.shiftKey); };
+  const nextScene = () => recall((scene + 1) % scenes.length);
+  $('lvAuto').onclick = () => { auto = !auto; put('vybraLive.auto', auto ? '1' : ''); autoFrom = -1; autoAt = performance.now(); autoLeft = PHRASE; render(); };
   $('lvStore').onclick = () => { storing = !storing; paint(); say(storing ? 'Now tap the scene to save the look on screen into.' : ''); };
   document.addEventListener('keydown', e => {
     const n = /^Digit([1-8])$/.exec(e.code);
@@ -302,6 +307,7 @@
     show(rOut, app.blackout ? 'BLACKOUT' : o.length ? o.join('\n') : 'off: press Wall or Syphon', app.blackout ? 'bad' : o.length ? '' : 'warn');
     rOut.style.whiteSpace = 'pre-line';
     const n = Object.keys(maps).length;
+    show($('lvAuto'), auto ? `Auto · ${autoLeft}` : 'Auto', auto ? 'on' : '');
     show(rMidi, note && now < noteUntil ? note : `${midiIn.length ? midiIn.join(', ') : 'no controller'} · ${n} mapped`, learning ? 'warn' : '');
     on(kWall, app.wall); on(kSy, app.syphon); on(kLearn, app.learning); on(kBlack, app.blackout);
   }
@@ -318,9 +324,20 @@
     if (amp > 0) heardAt = t;
     if (lk?.peers) {
       const b = Math.floor(lk.beat + (Date.now() - lk.at) / 60000 * lk.bpm);
-      if (lastBeat >= 0 && b > lastBeat) { kick = Math.max(kick, b % 4 ? .6 : 1); if (armed >= 0) recall(armed); }
-      lastBeat = b;
-    } else { lastBeat = -1; if (armed >= 0) recall(armed); }
+      if (lastBeat >= 0 && b > lastBeat) {
+        kick = Math.max(kick, b % 4 ? .6 : 1);
+        if (auto && b % 4 === 0) { // phrases start and end on a downbeat
+          if (autoFrom < 0) autoFrom = b;
+          else if (b - autoFrom >= PHRASE * 4) { autoFrom = b; armed = -1; nextScene(); }
+        }
+        if (armed >= 0) recall(armed);
+        autoLeft = autoFrom < 0 ? PHRASE : PHRASE - Math.floor((b - autoFrom) / 4);
+      }
+      lastBeat = b; autoAt = t; // if Link drops out, the 30 s count starts from there
+    } else {
+      lastBeat = -1; autoFrom = -1; if (armed >= 0) recall(armed);
+      if (auto) { if (t - autoAt >= AUTO_MS) { autoAt = t; nextScene(); } autoLeft = Math.ceil((AUTO_MS - (t - autoAt)) / 1000) + 's'; }
+    }
     if (++fr % 15 === 0) render();
     requestAnimationFrame(tick);
   })(performance.now());

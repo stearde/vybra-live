@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 8 100 60">
-  <path fill="currentColor" fill-rule="evenodd" d="M4 23 C8 20 12 19 15 19 L17 14.5 L20 19 C23 21 24 27 26 33 C28 39 32 42 37 41 C40 33 44 27 49 27 C55 27 57 32 59 36 C61 31 65 26 71 26 C78 26 82 32 84 38 C89 39 93 43 93 48 C93 52 92 56 90 58 C94 59 95 64 91 65 L64 65 C61 65 60 61 62 59 L56 59 C58 61 57 65 54 65 L33 65 C29 65 28 60 31 58 C28 55 25 50 22 46 C18 41 15 36 13 32 C11 31 9 32 6 32 C3 32 2 30 3 29 C1 28 0 25 4 23 Z M11.9 24 a1.3 1.3 0 1 0 -2.6 0 a1.3 1.3 0 1 0 2.6 0 Z"/>
-  <path d="M92 45 q5 4 3 12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
-  <path d="M59 26.8 L85 23.6" stroke="#ff3b30" stroke-width="2.6" stroke-linecap="round"/>
-</svg>

@@ -1,4 +1,4 @@
-// Last Straw: Vybra's index.html in a Mac app, with a full-screen output for the LED wall, a Syphon output (Resolume, MadMapper…),
+// Vybra Stage: Vybra's index.html in a Mac app, with a full-screen output for the LED wall, a Syphon output (Resolume, MadMapper…),
 // a chosen audio input (the mixer's booth/rec out), Ableton Link beats, MIDI learn and a blackout, all shown in the page's LIVE panel.
 const { app, BrowserWindow, Menu, protocol, net, session, screen, ipcMain, dialog, powerSaveBlocker } = require('electron');
 const path = require('path'), fs = require('fs'), { pathToFileURL } = require('url');
@@ -12,9 +12,9 @@ let Syphon = null;
 try { Syphon = require('node-syphon'); } catch (e) { console.error('Syphon unavailable:', e.message); }
 
 if (process.env.VYBRA_USER_DATA) app.setPath('userData', process.env.VYBRA_USER_DATA); // tests run on their own settings
-else { // the app was called Vybra Live: its settings, scenes and MIDI mappings move to the new name once
-  const old = path.join(app.getPath('appData'), 'Vybra Live'), cur = app.getPath('userData');
-  try { if (!fs.existsSync(cur) && fs.existsSync(old)) fs.renameSync(old, cur); } catch (e) { console.warn('Settings not moved:', e.message); }
+else { // the app was called Vybra DJ, Last Straw and Vybra Live before: its settings, scenes and MIDI mappings move to the new name once
+  const cur = app.getPath('userData'), old = ['Vybra DJ', 'Last Straw', 'Vybra Live'].map(n => path.join(app.getPath('appData'), n)).find(d => fs.existsSync(d));
+  try { if (old && !fs.existsSync(cur)) fs.renameSync(old, cur); } catch (e) { console.warn('Settings not moved:', e.message); }
 }
 
 /* ---- the live setup, kept between launches: after a restart (or a crash) the show comes back as it was */
@@ -38,7 +38,7 @@ function status() {
   // the Mac must not sleep or dim the wall in the middle of a set
   if (onAir() && awake < 0) awake = powerSaveBlocker.start('prevent-display-sleep');
   if (!onAir() && awake >= 0) { powerSaveBlocker.stop(awake); awake = -1; }
-  win?.setTitle(['Last Straw', onAir() && 'ON AIR', link?.linkEnable && lk.peers && `Link ${lk.bpm.toFixed(1)} BPM`].filter(Boolean).join(' · '));
+  win?.setTitle(['Vybra Stage', onAir() && 'ON AIR', link?.linkEnable && lk.peers && `Link ${lk.bpm.toFixed(1)} BPM`].filter(Boolean).join(' · '));
 }
 
 /* ---- wall: borderless and full screen on the chosen (or first external) display; a preview window when there is none.
@@ -52,7 +52,9 @@ function followDisplays() {
   if (!wallWin) return status();
   const d = wallDisplay();
   if ((d ? d.id : 'preview') !== wallMode) { wallWin.close(); setTimeout(() => toggleWall(true), 400); return; } // full screen ↔ preview, or another display: open it afresh
-  if (d) { wallWin.setSimpleFullScreen(false); wallWin.setBounds(d.bounds); wallWin.setSimpleFullScreen(true); } // same display, new resolution
+  // same display, new resolution. Already covering it: leave it alone (toggling full screen shows the menu bar, which is itself a display change)
+  const b = wallWin.getBounds(), same = d && ['x', 'y', 'width', 'height'].every(k => b[k] === d.bounds[k]);
+  if (d && !(same && wallWin.isSimpleFullScreen())) { wallWin.setSimpleFullScreen(false); wallWin.setBounds(d.bounds); wallWin.setSimpleFullScreen(true); }
   status();
 }
 
@@ -62,7 +64,7 @@ function followDisplays() {
 function setSyphon(on) {
   if (!Syphon || !on === !syphon) return;
   if (on) {
-    syphon = new Syphon.SyphonMetalServer('Last Straw');
+    syphon = new Syphon.SyphonMetalServer('Vybra Stage');
     // read back only while someone is watching: hasClients turns the copy on and off
     syTimer = setInterval(() => { const c = syphon.hasClients; if (c !== syClients) { syClients = c; send('syphon', { on: true, clients: c }); status(); } }, 250);
   } else { clearInterval(syTimer); syphon.dispose(); syphon = null; syClients = false; }
@@ -105,7 +107,7 @@ function buildMenu() {
     {
       label: 'Audio input', submenu: devices.length
         ? devices.map(d => ({ label: d.label || 'Input ' + d.deviceId.slice(0, 6), type: 'radio', checked: d.deviceId === inputId, click: () => { inputId = d.deviceId; send('input', inputId); } }))
-        : [{ label: 'No inputs yet: allow the microphone for Last Straw', enabled: false }],
+        : [{ label: 'No inputs yet: allow the microphone for Vybra Stage', enabled: false }],
     },
     { role: 'viewMenu' },
     { role: 'windowMenu' },
@@ -131,19 +133,19 @@ app.whenReady().then(() => {
   const allow = ['media', 'midi', 'midiSysex', 'fullscreen', 'wake-lock', 'screen-wake-lock'];
   session.defaultSession.setPermissionRequestHandler((wc, p, cb) => cb(allow.includes(p)));
   session.defaultSession.setPermissionCheckHandler((wc, p) => allow.includes(p));
-  // videos and posters save straight to Movies/Pictures › Last Straw: no Save dialog in the middle of a set
+  // videos and posters save straight to Movies/Pictures › Vybra Stage: no Save dialog in the middle of a set
   session.defaultSession.on('will-download', (e, item) => {
     const name = item.getFilename(), kind = /\.(png|jpe?g)$/i.test(name) ? 'pictures' : 'videos';
-    const folder = path.join(app.getPath(kind), 'Last Straw');
+    const folder = path.join(app.getPath(kind), 'Vybra Stage');
     fs.mkdirSync(folder, { recursive: true });
     let file = path.join(folder, name);
     for (let i = 2; fs.existsSync(file); i++) file = path.join(folder, name.replace(/(\.\w+)$/, ` ${i}$1`));
     item.setSavePath(file);
-    item.once('done', (ev, state) => send('saved', state === 'completed' ? `Saved in ${kind === 'videos' ? 'Movies' : 'Pictures'} › Last Straw › ${path.basename(file)}` : `Not saved (${state}).`));
+    item.once('done', (ev, state) => send('saved', state === 'completed' ? `Saved in ${kind === 'videos' ? 'Movies' : 'Pictures'} › Vybra Stage › ${path.basename(file)}` : `Not saved (${state}).`));
   });
 
   win = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 1100, minHeight: 700, backgroundColor: '#060607', title: 'Last Straw',
+    width: 1440, height: 900, minWidth: 1100, minHeight: 700, backgroundColor: '#060607', title: 'Vybra Stage',
     // autoplay: after a restart the input starts listening again without a click
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
@@ -152,7 +154,7 @@ app.whenReady().then(() => {
     if (frameName !== 'vybra-wall') return { action: 'deny' };
     const d = wallDisplay(); wallMode = d ? d.id : 'preview';
     const o = d ? { ...d.bounds, frame: false } : { x: 80, y: 80, width: 960, height: 540 };
-    return { action: 'allow', overrideBrowserWindowOptions: { ...o, backgroundColor: '#000', title: 'Last Straw Wall', autoHideMenuBar: true, webPreferences: { backgroundThrottling: false } } };
+    return { action: 'allow', overrideBrowserWindowOptions: { ...o, backgroundColor: '#000', title: 'Vybra Stage Wall', autoHideMenuBar: true, webPreferences: { backgroundThrottling: false } } };
   });
   win.webContents.on('did-create-window', w => {
     wallWin = w; cfg.wall = true; save(); buildMenu(); status();
@@ -160,8 +162,7 @@ app.whenReady().then(() => {
     w.on('closed', () => { wallWin = null; cfg.wall = false; save(); buildMenu(); status(); });
   });
   win.webContents.on('did-finish-load', async () => {
-    const logo = fs.readFileSync(path.join(__dirname, 'logo.svg'), 'utf8');
-    await win.webContents.executeJavaScript(`window.appLogo = ${JSON.stringify(logo)};\n` + fs.readFileSync(path.join(__dirname, 'live.js'), 'utf8'));
+    await win.webContents.executeJavaScript(fs.readFileSync(path.join(__dirname, 'live.js'), 'utf8'));
     // the show comes back as it was
     if (syphon) send('syphon', { on: true, clients: syClients }); else if (cfg.syphon) setSyphon(true);
     if (cfg.wall && !wallWin) toggleWall(true);
@@ -170,7 +171,7 @@ app.whenReady().then(() => {
   // quitting while on air stops the wall and Syphon: ask first
   win.on('close', e => {
     if (!onAir() || process.env.VYBRA_NO_CONFIRM) return;
-    const r = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep playing', 'Quit'], defaultId: 0, cancelId: 0, message: 'Last Straw is on air', detail: 'Quitting stops the wall and the Syphon output. The next launch brings them back.' });
+    const r = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep playing', 'Quit'], defaultId: 0, cancelId: 0, message: 'Vybra Stage is on air', detail: 'Quitting stops the wall and the Syphon output. The next launch brings them back.' });
     if (r === 0) { e.preventDefault(); quitting = false; } else quitting = true;
   });
   win.on('closed', () => { win = null; app.quit(); });
@@ -181,7 +182,10 @@ app.whenReady().then(() => {
     if (syphon) syphon.publishImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), { x: 0, y: 0, width: w, height: h }, { width: w, height: h }, true);
     e.sender.send('syphon-ack');
   });
-  for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, () => { buildMenu(); followDisplays(); });
+  for (const ev of ['display-added', 'display-removed']) screen.on(ev, () => { buildMenu(); followDisplays(); });
+  // a full-screen wall hides that display's menu bar, which macOS reports as a change of its work area: only a new resolution or scale counts,
+  // or the wall and the menu bar chase each other forever
+  screen.on('display-metrics-changed', (e, d, changed) => { if (changed.some(c => c === 'bounds' || c === 'scaleFactor')) { buildMenu(); followDisplays(); } });
   startLink();
   buildMenu();
   win.loadURL('vybra://app/index.html');

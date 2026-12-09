@@ -1,4 +1,4 @@
-// A night with Last Straw, end to end: input, wall, wide plate, Link, Syphon, blackout, scenes, recording, MIDI learn,
+// A night with Vybra Stage, end to end: input, wall, wide plate, Link, Syphon, blackout, scenes, recording, MIDI learn,
 // display hotplug, restart recovery. Uses Chromium's fake audio input (no microphone prompt) and a throwaway settings folder.
 const { _electron } = require('playwright-core'), ok = require('assert'), fs = require('fs'), os = require('os'), path = require('path');
 const dir = path.resolve(__dirname, '..'), data = fs.mkdtempSync(path.join(os.tmpdir(), 'vybra-live-test-'));
@@ -33,6 +33,24 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   ok(/Audio input menu/.test(p0.INPUT), 'asks for the mixer input');
   ok(await page.evaluate(() => document.fonts.check('16px "Familjen Grotesk"')), 'font');
 
+  /* a real external display (an LED processor, a monitor), when one is plugged in: the wall covers it and stays put.
+     A full-screen wall hides that display's menu bar; taking that for a new resolution made the wall and the menu bar chase each other */
+  const ext = await app.evaluate(({ screen }) => screen.getAllDisplays().filter(d => d.id !== screen.getPrimaryDisplay().id).map(d => `${d.label} ${d.size.width}×${d.size.height}`));
+  if (ext.length) {
+    await page.click('#lvWall'); await page.waitForTimeout(1500);
+    const seen = new Set(); let slowest = 0;
+    for (let i = 0; i < 8; i++) {
+      const t = Date.now(); await page.evaluate(() => 0); slowest = Math.max(slowest, Date.now() - t);
+      seen.add(await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Vybra Stage Wall'); return w && `${JSON.stringify(w.getBounds())} full screen: ${w.isSimpleFullScreen()}`; }));
+      await page.waitForTimeout(400);
+    }
+    step('wall on the real display', { display: ext[0], states: [...seen], slowestMs: slowest });
+    ok(seen.size === 1 && [...seen][0].endsWith('true') && slowest < 200, 'the wall stays full screen on the real display, the page stays responsive');
+    await page.click('#lvWall'); await page.waitForTimeout(800);
+  }
+  // the rest of the night runs on a preview window, the same on any Mac: the external displays are hidden from the app
+  await app.evaluate(({ screen }) => { const p = screen.getPrimaryDisplay(); screen.getAllDisplays = () => [p]; });
+
   /* the mixer input: choosing it starts listening */
   const chosen = await menu('Audio input', { re: 'Fake Audio Input 1' });
   await page.waitForTimeout(1500);
@@ -48,7 +66,7 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   ok((await titles()).some(t => t.includes('ON AIR')), 'title says on air');
 
   /* a wide wall: rectangular plate, grains on its nodal lines (a muted test tone drives it) */
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Last Straw Wall').setContentSize(1400, 400));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Vybra Stage Wall').setContentSize(1400, 400));
   await page.evaluate(() => { const c = AudioNode.prototype.connect; AudioNode.prototype.connect = function (d, ...a) { return d instanceof AudioDestinationNode ? d : c.call(this, d, ...a); }; return setSource('tone'); });
   await page.waitForTimeout(4000);
   const rect = await page.evaluate(() => { const g = grains(); let s = 0, n = 0; for (let i = 0; i < g.length; i += 20) { s += A[Math.round(g[i + 1] * 511) * 512 + Math.round(g[i] * 511)]; n++; } let u = 0; for (const v of A) u += v; return { aspect: RA, onLines: +(s / n).toFixed(3), uniform: +(u / A.length).toFixed(3) }; });
@@ -65,13 +83,24 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   step('kicks (ms, ~469 apart)', ks); ok(ks.length >= 3 && ks.every((t, i) => !i || Math.abs(t - ks[i - 1] - 469) < 40), 'Link beats');
   // with Link, a scene is a cue: it waits for the next beat
   const cue = await page.evaluate(() => new Promise(r => { $('lvScene3').click(); const armed = lvScene3.classList.contains('arm') && S.map !== 'elettrico', t0 = performance.now();
-    const f = () => S.map === 'elettrico' ? r({ armed, landedMs: Math.round(performance.now() - t0) }) : performance.now() - t0 > 1000 ? r({ armed, landedMs: null }) : requestAnimationFrame(f); f(); }));
-  step('scene 3 with Link', cue); ok(cue.armed && cue.landedMs !== null && cue.landedMs <= 480, 'scene lands on the next beat');
+    const f = () => S.map === 'elettrico' ? r({ armed, landedMs: Math.round(performance.now() - t0), at: Date.now() }) : performance.now() - t0 > 1500 ? r({ armed, landedMs: null }) : requestAnimationFrame(f); f(); }));
+  // where it landed on the peer's own beat grid: right on a beat, within a frame or two
+  const nowMs = Date.now(), beatAt = peer.beat - (nowMs - cue.at) / 60000 * peer.bpm, offBeat = Math.round(Math.min(beatAt % 1, 1 - beatAt % 1) * 60000 / peer.bpm);
+  step('scene 3 with Link', { armed: cue.armed, landedMs: cue.landedMs, msFromBeat: offBeat });
+  ok(cue.armed && cue.landedMs !== null && offBeat <= 30, 'scene lands on a beat');
+  // Auto: the next scene after 16 bars, on a downbeat. A fast tempo keeps it short: 64 beats at 600 BPM are 6.4 s
+  peer.bpm = 600; await page.waitForTimeout(1000);
+  await page.click('#lvAuto');
+  const au = await page.evaluate(() => new Promise(r => { const t0 = performance.now(), from = S.map; let label = '';
+    const f = () => { if (!label && /Auto · \d+$/.test(lvAuto.textContent)) label = lvAuto.textContent;
+      S.map !== from ? r({ to: S.map, s: Math.round((performance.now() - t0) / 100) / 10, label }) : performance.now() - t0 > 15000 ? r(null) : requestAnimationFrame(f); }; f(); }));
+  step('auto, 16 bars at 600 BPM', au); ok(au && au.to === 'notte' && au.s >= 6 && au.s <= 13.5 && au.label, 'auto: next scene after 16 bars, bars shown');
+  await page.click('#lvAuto'); peer.bpm = 128;
   peer.stopUpdate(); peer.disable();
 
   /* Syphon: a real client receives the plate, right side up, at frame rate, while the page keeps its frame rate */
   const Sy = require('node-syphon'), sdir = new Sy.SyphonServerDirectory(); sdir.listen();
-  const server = () => sdir.servers.find(d => d.SyphonServerDescriptionNameKey === 'Last Straw');
+  const server = () => sdir.servers.find(d => d.SyphonServerDescriptionNameKey === 'Vybra Stage');
   await page.click('#lvSyphon');
   const found = await new Promise((res, rej) => { const t0 = Date.now(), f = () => server() ? res(server()) : Date.now() - t0 > 8000 ? rej(new Error('no Syphon server')) : setTimeout(f, 100); f(); });
   const client = new Sy.SyphonOpenGLClient(found); let frames = 0, last = null;
@@ -81,7 +110,10 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   const ft = await page.evaluate(() => new Promise(r => { const t = []; let p = performance.now(); const f = n => { t.push(n - p); p = n; t.length < 180 ? requestAnimationFrame(f) : r({ avg: +(t.reduce((a, b) => a + b) / t.length).toFixed(1), max: +Math.max(...t).toFixed(1), slow: t.filter(x => x > 17.5).length }); }; requestAnimationFrame(f); }));
   const rowsOf = (buf, w, h, n = 24) => Array.from({ length: n }, (_, b) => { let s = 0; for (let y = Math.floor(b * h / n); y < (b + 1) * h / n; y += 2) for (let x = 0; x < w; x += 7) { const i = (y * w + x) * 4; s += buf[i] + buf[i + 1] + buf[i + 2]; } return s; });
   const corr = (a, b) => { const m = v => v.reduce((x, y) => x + y) / v.length, ma = m(a), mb = m(b); let n = 0, da = 0, db = 0; a.forEach((v, i) => { n += (v - ma) * (b[i] - mb); da += (v - ma) ** 2; db += (b[i] - mb) ** 2; }); return n / Math.sqrt(da * db); };
-  await page.evaluate(() => { stopSources(); S.src = ''; }); await page.waitForTimeout(500); // the sand stands still
+  // the sand stands still, in a scene without flow, so the wall and a Syphon frame show the same picture
+  // (a change of plate shape scatters the sand: let the figure form again before the sound stops)
+  await page.evaluate(() => lvScene1.click()); await page.waitForTimeout(3000);
+  await page.evaluate(() => { stopSources(); S.src = ''; }); await page.waitForTimeout(500);
   const wallRows = await wall.evaluate(`(${rowsOf})((c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data)(document.querySelector('canvas')), ...(c => [c.width, c.height])(document.querySelector('canvas')))`);
   const sy = { size: last.width + 'x' + last.height, fps, upright: +corr(rowsOf(last.buffer, last.width, last.height), wallRows).toFixed(2), mirrored: +corr(rowsOf(last.buffer, last.width, last.height), [...wallRows].reverse()).toFixed(2) };
   await glCheck('syphon');
@@ -120,11 +152,11 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   await page.click('#recBtn'); await page.waitForTimeout(2500);
   const rec = await page.evaluate(() => ({ w: pv.width, h: pv.height }));
   await page.click('#recBtn'); await page.waitForTimeout(2500);
-  const files = fs.existsSync(path.join(movies, 'Last Straw')) ? fs.readdirSync(path.join(movies, 'Last Straw')).map(f => [f, fs.statSync(path.join(movies, 'Last Straw', f)).size]) : [];
+  const files = fs.existsSync(path.join(movies, 'Vybra Stage')) ? fs.readdirSync(path.join(movies, 'Vybra Stage')).map(f => [f, fs.statSync(path.join(movies, 'Vybra Stage', f)).size]) : [];
   const msg = await page.evaluate(() => $('msg').textContent);
   await glCheck('recording');
   step('recording while on air', { ...rec, files, msg });
-  ok(Math.abs(rec.w / rec.h - 3.5) < .1 && files.length === 1 && files[0][1] > 10000, 'records the wall picture into Movies › Last Straw');
+  ok(Math.abs(rec.w / rec.h - 3.5) < .1 && files.length === 1 && files[0][1] > 10000, 'records the wall picture into Movies › Vybra Stage');
   ok(/Saved in Movies/.test(msg), 'says where it saved');
 
   /* MIDI learn: the panel guides each step */
@@ -137,7 +169,7 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
 
   /* an LED processor plugged in mid-set: the wall moves to it, full screen, and comes back when it is unplugged */
   const hot = await app.evaluate(async ({ screen, BrowserWindow }) => {
-    const real = screen.getAllDisplays.bind(screen), p = screen.getPrimaryDisplay(), wallNow = () => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Last Straw Wall');
+    const real = screen.getAllDisplays.bind(screen), p = screen.getPrimaryDisplay(), wallNow = () => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Vybra Stage Wall');
     screen.getAllDisplays = () => [...real(), { ...p, id: 777, label: 'LED processor', internal: false }];
     screen.emit('display-added', {}, {}); await new Promise(r => setTimeout(r, 1500));
     const full = wallNow()?.isSimpleFullScreen();
@@ -159,12 +191,12 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   await page.waitForTimeout(2500);
   const again = { windows: await titles(), source: await page.evaluate(() => S.src), output: (await panel()).OUTPUT };
   step('after a restart', again);
-  ok(again.windows.includes('Last Straw Wall') && /Syphon/.test(again.output) && again.source === 'mic', 'wall, Syphon and listening come back');
+  ok(again.windows.includes('Vybra Stage Wall') && /Syphon/.test(again.output) && again.source === 'mic', 'wall, Syphon and listening come back');
   ok(server(), 'Syphon server back');
 
   /* off air: square plate again, nothing left behind */
   await page.click('#lvSyphon'); await page.click('#lvWall'); await page.waitForTimeout(1500);
-  ok(await page.evaluate(() => RA) === 1 && !(await titles()).some(t => t === 'Last Straw Wall' || t.includes('ON AIR')), 'off air: square plate, no wall');
+  ok(await page.evaluate(() => RA) === 1 && !(await titles()).some(t => t === 'Vybra Stage Wall' || t.includes('ON AIR')), 'off air: square plate, no wall');
   ok(!server(), 'Syphon server gone');
   client.dispose(); sdir.dispose();
   await app.close();

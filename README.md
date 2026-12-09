@@ -1,15 +1,16 @@
-# Last Straw
+# Vybra Stage
 
 Vybra on an LED wall, driven by the DJ. A Mac app that runs Vybra's own engine and adds what a set needs: the mixer as input, a full-screen wall output, Syphon, Ableton Link, MIDI learn and a blackout.
 
 ## A night with it
 
-1. **Open Last Straw** (in Applications). The first time, allow the microphone: that is how it hears the mixer. Allow the local network too: that is how it finds Link.
+1. **Open Vybra Stage** (in Applications). The first time, allow the microphone: that is how it hears the mixer. Allow the local network too: that is how it finds Link.
 2. **Audio input** menu (top bar): pick the interface that carries the mixer's booth/rec out. It starts listening at once.
 3. **Wall** (⌘E): a full-screen output on the LED processor's display (the first external one, or the one picked in Live › Wall display). With no external display it opens a preview window. Plug the processor in mid-set and the wall moves there.
-4. **Syphon**: a server called "Last Straw" for Resolume, MadMapper or VDMX.
+4. **Syphon**: a server called "Vybra Stage" for Resolume, MadMapper or VDMX.
 5. Play. The plate takes the output's proportions, follows the notes, and with Link on the DJ software's beats make the sand jump (the downbeat harder).
 6. Change the look with the **scenes** (keys 1–8, or a pad mapped with MIDI learn). With Link on, a scene lands on the next beat.
+7. Or press **Auto**: the next scene comes every 16 bars, on the downbeat, and the button counts the bars left. Without Link it changes every 30 seconds. Picking a scene by hand restarts the count.
 
 The **Live** card on the right is all a set needs: eight scenes, the colour, Sensitivity, Complexity, Glow, Flow, Zoom and Freeze. Each scene sets colour, style, plate shape and complexity; to keep a look you made, press **Save** and then a scene (or Shift-click it). The other cards below it hold the rest of Vybra's controls, folded.
 
@@ -19,11 +20,12 @@ The **LIVE panel** on the left always says what is on air, and warns in colour w
 |---|---|
 | ⌘E | Wall on/off |
 | 1–8 | Scenes (Shift: save the look on screen into that scene) |
+| Auto | the next scene every 16 bars, on the downbeat (MIDI-learnable) |
 | ⌘B | Blackout (also the big button bottom right): fades every output to black and back |
 | ⌘L | MIDI learn: click a slider, button or switch (the LIVE panel's buttons too), then move a knob, fader or pad |
 | Record | films the outputs' picture (up to 5 min) |
 
-- Videos and posters save straight to **Movies › Last Straw** and **Pictures › Last Straw**: no dialog in the middle of a set.
+- Videos and posters save straight to **Movies › Vybra Stage** and **Pictures › Vybra Stage**: no dialog in the middle of a set.
 - The Mac does not sleep while on air, and quitting asks first.
 - After a restart (or a crash) the wall, Syphon, the scenes and the listening input come back by themselves.
 
@@ -37,9 +39,9 @@ The **LIVE panel** on the left always says what is on air, and warns in colour w
 ```
 npm install          # npm 11 asks to approve the install scripts of electron, abletonlink and node-syphon (it downloads Syphon.framework)
 npm run rebuild      # builds Ableton Link for Electron
-npm start            # runs from source, with ../Vybra as the engine (or double-click "Avvia Last Straw.command")
+npm start            # runs from source, with ../Vybra as the engine (or double-click "Avvia Vybra Stage.command")
 npm test             # a whole night end to end: input, wall, wide plate, Link peer, Syphon client, scenes, blackout, recording, MIDI learn, display hotplug, restart
-npm run dist         # builds dist/…/Last Straw.app with its own copy of Vybra; VYBRA_APP=<its binary> npm test tests it
+npm run dist         # builds dist/…/Vybra Stage.app with its own copy of Vybra; VYBRA_APP=<its binary> npm test tests it
 ```
 
 ## Not yet
