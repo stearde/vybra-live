@@ -69,7 +69,7 @@ The **FX** card works over any visual, and every FX moves with the music: **Mirr
 ```
 npm install          # npm 11 asks to approve the install scripts of electron, abletonlink and node-syphon (it downloads Syphon.framework)
 npm run rebuild      # builds Ableton Link for Electron
-npm start            # runs from source, with ../Vybra as the engine (or double-click "Avvia Vybra Stage.command")
+npm start            # runs from source, with ../Vybra as the engine
 npm test             # a whole night end to end: input, wall, wide plate, Link peer, Syphon client, presets, visuals (⌘1–6), Auto, blackout, MIDI learn, display hotplug, restart
 npm run test:mixer   # a virtual two-deck mix (128 BPM, crossfade) played into the input, with a Link peer and a Syphon client: notes, figures, beats, Auto, frame times
 npm run dist         # builds dist/…/Vybra Stage.app with its own copy of Vybra; VYBRA_APP=<its binary> npm test tests it
