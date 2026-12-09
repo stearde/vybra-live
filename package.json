@@ -8,7 +8,7 @@
     "start": "electron .",
     "rebuild": "electron-rebuild -f -w abletonlink",
     "test": "node test/smoke.js",
-    "dist": "rm -rf build dist && mkdir -p build/vybra && cp ../Vybra/index.html build/vybra/ && cp -R ../Vybra/fonts build/vybra/ && electron-packager . 'Vybra Stage' --platform=darwin --arch=arm64 --out=dist --asar.unpackDir='node_modules/node-syphon/dist' --overwrite --icon=icon.icns --app-bundle-id=com.stearde.vybrastage --extend-info=Info.extra.plist --extra-resource=build/vybra --ignore='^/(test|build|dist|scripts)(/|$)' --ignore='[.]command$' && codesign --force --deep --sign - 'dist/Vybra Stage-darwin-arm64/Vybra Stage.app'",
+    "dist": "rm -rf build dist && mkdir -p build/vybra && cp ../Vybra/index.html build/vybra/ && cp -R ../Vybra/fonts build/vybra/ && electron-packager . 'Vybra Stage' --platform=darwin --arch=arm64 --out=dist --asar.unpackDir='node_modules/node-syphon/dist' --overwrite --icon=icon.icns --app-bundle-id=com.stearde.vybrastage --extend-info=Info.extra.plist --extra-resource=build/vybra --ignore='^/(test|build|dist|scripts)(/|$)' --ignore='[.]command$' && node scripts/minify-app.mjs && codesign --force --deep --sign - 'dist/Vybra Stage-darwin-arm64/Vybra Stage.app'",
     "test:mixer": "node test/mixer.js",
     "dmg": "rm -rf build/dmg && mkdir -p build/dmg && cp -R 'dist/Vybra Stage-darwin-arm64/Vybra Stage.app' build/dmg/ && ln -s /Applications build/dmg/Applications && hdiutil create -volname 'Vybra Stage' -srcfolder build/dmg -ov -format UDZO dist/Vybra-Stage-mac-arm64.dmg"
   },
