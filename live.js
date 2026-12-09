@@ -70,7 +70,8 @@
     #lvDeck .lbl button { height: 26px; padding: 0 12px; border-radius: 8px; font-size: 11px; }
     #lvDeck .lbl button.on { background: #fff; color: #000; }
     #lvDeck .lbl div { display: flex; gap: 6px; }
-    #lvSettings { margin-top: auto; height: 34px; border-radius: 9px; font-size: 12px; letter-spacing: 0; background: none; box-shadow: inset 0 0 0 1px #ffffff1f; color: var(--c-sec); }
+    #lvSettings { margin-top: auto; height: 34px; border-radius: 9px; font-size: 12px; letter-spacing: 0; background: none; box-shadow: inset 0 0 0 1px #ffffff1f; color: var(--c-sec); display: flex; align-items: center; justify-content: center; gap: 7px; }
+    #lvSettings svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
     #live { min-height: 100%; }
     /* the preview takes the output's proportions (a 16:9 wall is a 16:9 picture, not a letterbox) */
     #frame { aspect-ratio: var(--ar, 1); width: min(100cqw, calc(100cqh * var(--ar, 1))); }
@@ -175,7 +176,7 @@
   const sMidi = sec('MIDI'), rMidi = status(sMidi);
   const kLearn = key(sMidi, 'lvLearn', 'MIDI learn', t('Click a control, then move a knob (⌘L)'), 'learn');
   // the settings (language, the tour) are one click away, under everything else
-  add('button', panel, { id: 'lvSettings', textContent: t('Settings'), title: t('Language and tour (⌘,)'), onclick: () => stage.settings?.() });
+  add('button', panel, { id: 'lvSettings', innerHTML: `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M13.35 6.34 L15.05 6.56 L15.05 9.44 L13.35 9.66 L12.96 10.60 L14.01 11.97 L11.97 14.01 L10.60 12.96 L9.66 13.35 L9.44 15.05 L6.56 15.05 L6.34 13.35 L5.40 12.96 L4.03 14.01 L1.99 11.97 L3.04 10.60 L2.65 9.66 L0.95 9.44 L0.95 6.56 L2.65 6.34 L3.04 5.40 L1.99 4.03 L4.03 1.99 L5.40 3.04 L6.34 2.65 L6.56 0.95 L9.44 0.95 L9.66 2.65 L10.60 3.04 L11.97 1.99 L14.01 4.03 L12.96 5.40 Z M8 5.6 A2.4 2.4 0 1 0 8 10.4 A2.4 2.4 0 1 0 8 5.6 Z"/></svg><span>${t('Settings')}</span>`, title: t('Language and tour (⌘,)'), onclick: () => stage.settings?.() });
   // blackout is the button that must never be hunted for: it takes the main action's place, bottom right
   const kBlack = key(panel, 'lvBlack', 'Blackout', t('Fade the outputs to black and back (⌘B)'), 'blackout');
   document.querySelector('footer .bar').append(kBlack);
@@ -500,7 +501,7 @@ onmessage = ({ data: d }) => {
   /* ---- a pad's menu */
   const menu = document.createElement('div');
   menu.id = 'lvMenu'; menu.hidden = true; menu.setAttribute('role', 'menu'); document.body.append(menu);
-  let menuAt = -1, capturing = -1;
+  let menuAt = -1, capturing = null; // capturing: the preset waiting for its key, { c, i }
   function openMenu(i, x, y) {
     const ps = list(); menuAt = i;
     const items = [['rename', 'Rename…'], ['key', 'Shortcut…', keyName(ps[i].key)], ['save', 'Save the look on screen here'], '-', ['dup', 'Duplicate', '', ps.length < MAXP],
@@ -527,7 +528,7 @@ onmessage = ({ data: d }) => {
     const c = cat(), ps = list(), s = ps[i], name = padName(s);
     const move = (from, to) => { const p = picked[c]; picked[c] = p === from ? to : p === to ? from : p; [ps[from], ps[to]] = [ps[to], ps[from]]; };
     if (k === 'rename') return rename(i);
-    if (k === 'key') { capturing = i; say(t('Press a key for “{name}”. Esc cancels, Backspace removes the shortcut.', { name })); return paint(); }
+    if (k === 'key') { capturing = { c, i }; say(t('Press a key for “{name}”. Esc cancels, Backspace removes the shortcut.', { name })); return paint(); }
     if (k === 'save') return go(i, true);
     if (k === 'dup') { ps.splice(i + 1, 0, { ...JSON.parse(JSON.stringify(s)), key: undefined, name: `${name} 2`, custom: true }); if (picked[c] > i) picked[c]++; }
     if (k === 'left') move(i, i - 1);
@@ -557,10 +558,11 @@ onmessage = ({ data: d }) => {
   }
   // a key for a preset: any key but 1–8 (the first eight presets'), Esc, Tab and the modifiers; taken from any preset that had it
   function takeKey(e) {
-    const i = capturing, s = list()[i];
+    const s = listOf(capturing.c)[capturing.i];
     e.preventDefault(); e.stopImmediatePropagation();
-    if (/^(Shift|Meta|Alt|Control|OS|CapsLock)/.test(e.code) || !s) return;
-    capturing = -1;
+    if (/^(Shift|Meta|Alt|Control|OS|CapsLock)/.test(e.code)) return;
+    capturing = null;
+    if (!s) return say('');
     if (e.code === 'Escape') return say('');
     if (e.code === 'Backspace' || e.code === 'Delete') { delete s.key; persistP(); paint(); return say(t('“{name}” has no shortcut now.', { name: padName(s) })); }
     if (/^Digit[1-8]$/.test(e.code) || e.code === 'Tab' || e.metaKey || e.ctrlKey) return say(t('{key} is taken: keys 1–8 pick the first eight presets, ⌘ keys are the menu’s.', { key: keyName(e.code) }));
@@ -610,12 +612,11 @@ onmessage = ({ data: d }) => {
     if (code) { for (const a of ACTS) if (a[0] !== id && keyOf(a[0]) === code) actKeys[a[0]] = ''; for (const ps of Object.values(presets)) for (const p of ps || []) if (p?.key === code) delete p.key; persistP(); paint(); }
     actKeys[id] = code; put('vybraLive.keys', JSON.stringify(actKeys)); showKeys();
   }
-  stage.actKey = code => !!actFor(code);
   $('lvAuto').onclick = () => { auto = !auto; put('vybraLive.auto', auto ? '1' : ''); autoFrom = -1; autoAt = performance.now(); autoLeft = PHRASE; render(); };
   $('lvStore').onclick = () => { storing = !storing; paint(); say(storing ? t('Now tap the preset to save the look on screen into.') : ''); };
   // 1–8: a preset of this visual; ⌘1–6: another visual; Shift: save. A preset's own key: this visual's first, then any other's
   document.addEventListener('keydown', e => {
-    if (capturing >= 0) return takeKey(e);
+    if (capturing) return takeKey(e);
     if (rebinding) return rebind(e);
     if (!keysEl.hidden) { if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); closeKeys(); } return; }
     if (e.key === '?' && !e.target.matches?.('input:not([type=range]):not([type=checkbox]), select, textarea')) { e.preventDefault(); return showKeys(); }
@@ -631,10 +632,10 @@ onmessage = ({ data: d }) => {
     if (e.metaKey || e.repeat) return;
     for (const c of [cat(), ...Object.keys(presets).filter(x => x !== cat())]) {
       const i = presets[c]?.findIndex(s => s?.key === e.code) ?? -1;
-      if (i >= 0) { e.preventDefault(); go(i, c === cat() && (storing || e.shiftKey), c); return; }
+      if (i >= 0) { e.preventDefault(); e.stopPropagation(); go(i, c === cat() && (storing || e.shiftKey), c); return; }
     }
     const a = !e.shiftKey && actFor(e.code);
-    if (a) { e.preventDefault(); a[3](); }
+    if (a && !(/^Arrow/.test(e.code) && e.target.matches?.('input[type=range]'))) { e.preventDefault(); e.stopPropagation(); a[3](); } // a focused fader keeps its arrows
   }, true);
   paint();
 

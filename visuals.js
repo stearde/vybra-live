@@ -53,11 +53,13 @@
   const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 
   const refresh = [], anims = []; // what to redraw when the media library changes; the animation lists, when a model changes or loads
+  // what only changes how a look behaves, not what is on screen: set at once, never dissolved
+  const QUIET = new Set(['figure', 'jump', 'blend', 'tempo', 'change', 'order', 'land', 'every', 'sync']);
   function control(spec, vals, id, onChange) {
     const [k, label0, kind, , a, b, unit] = spec, label = t(label0), cid = `${id}-${k}`, done = () => { persist(); onChange?.(); };
     // a change by hand: faders and animations move at once; a palette or a shape that can morph morphs; anything else dissolves
     const set = (v, show) => {
-      if (kind === 'range' || kind === 'anim' || vals[k] === v) { vals[k] = v; return done(); }
+      if (kind === 'range' || kind === 'anim' || vals[k] === v || QUIET.has(k)) { vals[k] = v; return done(); }
       if (ST.morphs(id.slice(2), k, kind, vals[k], v)) { ST.morphSet(vals, k, v); return done(); }
       dirty = true; ST.cut(() => { vals[k] = v; done(); show?.(); });
     };
@@ -174,6 +176,7 @@
   let xf = null;
   function setVis(c, live) {
     if (c === CV.vis || !CATS.includes(c)) return;
+    if (live && xf?.from === 'video' && c !== 'video') looks.video.stop(); // video→A→B within a bar: the clip would play on unseen
     if (live) xf = { from: CV.vis, t0: performance.now(), ms: Math.max(900, ST.glideMs?.() || 1600), seed: Math.random() * 100 };
     else if (CV.vis === 'video') looks.video.stop();
     CV.vis = c; persist(); showCat(); dirty = true;

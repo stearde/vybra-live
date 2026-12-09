@@ -134,7 +134,7 @@ float rnd(uint v) { return float(pcg(v)) / 4294967295.; }`;
       const w = new Worker('/__ears/worker.js'), ch = new MessageChannel();
       node.port.postMessage({ port: ch.port1 }, [ch.port1]); w.postMessage({ port: ch.port2, sr: ac.sampleRate }, [ch.port2]);
       w.onmessage = ({ data }) => {
-        if (data.g) { for (const k in data.g) inst[k] += (data.g[k] - inst[k]) * .6; inst.ms = data.ms; inst.at = performance.now(); }
+        if (data.g) { for (const k in data.g) inst[k] += (data.g[k] - inst[k]) * .6; }
         else if (data.ready) inst.ready = data.ready;
         else if (data.error) console.warn('Instruments not heard:', data.error);
       };
@@ -369,9 +369,9 @@ uniform float uT, uN, uSize, uDeform, uReact, uKick, uBass, uHigh, uAspect, uSha
 vec3 shp(float s, float i, float n, uint id) {
   vec3 p;
   if (s < .5) { float y = 1. - 2. * (i + .5) / n, r = sqrt(1. - y * y), a = i * 2.39996323; p = vec3(cos(a) * r, y, sin(a) * r); }
-  else if (uShape < 1.5) { float a = rnd(id) * 6.2832, b = rnd(id + 7u) * 6.2832; p = vec3((.75 + .3 * cos(b)) * cos(a), .3 * sin(b), (.75 + .3 * cos(b)) * sin(a)); }
-  else if (uShape < 2.5) { vec3 q = vec3(rnd(id), rnd(id + 3u), rnd(id + 5u)) * 2. - 1.; float f = floor(rnd(id + 9u) * 3.); if (f < 1.) q.x = sign(q.x); else if (f < 2.) q.y = sign(q.y); else q.z = sign(q.z); p = q * .7; }
-  else if (uShape < 3.5) { float k = floor(rnd(id) * 7.), a = rnd(id + 2u) * 6.2832; p = vec3(cos(a), (k - 3.) * .22, sin(a)) * (1. - abs(k - 3.) * .09); }
+  else if (s < 1.5) { float a = rnd(id) * 6.2832, b = rnd(id + 7u) * 6.2832; p = vec3((.75 + .3 * cos(b)) * cos(a), .3 * sin(b), (.75 + .3 * cos(b)) * sin(a)); }
+  else if (s < 2.5) { vec3 q = vec3(rnd(id), rnd(id + 3u), rnd(id + 5u)) * 2. - 1.; float f = floor(rnd(id + 9u) * 3.); if (f < 1.) q.x = sign(q.x); else if (f < 2.) q.y = sign(q.y); else q.z = sign(q.z); p = q * .7; }
+  else if (s < 3.5) { float k = floor(rnd(id) * 7.), a = rnd(id + 2u) * 6.2832; p = vec3(cos(a), (k - 3.) * .22, sin(a)) * (1. - abs(k - 3.) * .09); }
   else { float a = rnd(id) * 6.2832, r = pow(rnd(id + 4u), .5) * 1.25, arm = floor(rnd(id + 8u) * 3.); a = arm * 2.094 + r * 2.6 + rnd(id + 6u) * .5; p = vec3(cos(a) * r, (rnd(id + 3u) - .5) * .12 * (1.3 - r), sin(a) * r); }
   return p;
 }
@@ -493,7 +493,7 @@ void main() { vec2 q = (v - .5) * uS / uZ + .5; vec3 c = texture(uT, q).rgb; flo
 
   /* ---- Video: the DJ's clips, driven by the music. Louder plays faster; the kick punches in; on the beats it can jump, run
      backwards, change clip */
-  const vid = { cur: null, dir: 1, lastBeat: 0, clipIdx: 0, prev: null, fadeAt: 0, fadeMs: 800, snareWas: 0 };
+  const vid = { cur: null, dir: 1, lastBeat: 0, clipIdx: 0, next: -1, prev: null, fadeAt: 0, fadeMs: 800, snareWas: 0 };
   looks.video = {
     name: 'Video', main: ['clip', 'pal', 'react', 'jump', 'blend'],
     ctl: [['clip', 'Clip', 'media', '*', 'video'], ['pal', 'Colour', 'pal', 'source', true], ['react', 'Music drives speed', 'range', 60, 0, 100, '%'],
@@ -508,7 +508,8 @@ void main() { vec2 q = (v - .5) * uS / uZ + .5; vec3 c = texture(uT, q).rgb; flo
       size(W, H);
       const clips = media.list.filter(m => m.kind === 'video'), cycle = v.clip === '*' || +v.change, n = clips.length;
       if (vid.base !== v.clip) { vid.base = v.clip; vid.clipIdx = Math.max(0, clips.findIndex(c => c.id === v.clip)); }
-      const nextIdx = () => v.order === 'random' && n > 2 ? (vid.clipIdx + 1 + Math.floor(Math.random() * (n - 1))) % n : (vid.clipIdx + 1) % n;
+      const nextIdx = () => { const i = vid.next >= 0 && vid.next < n && vid.next !== vid.clipIdx ? vid.next : (vid.clipIdx + 1) % n; vid.next = -1; return i; };
+      if (vid.next < 0 && n > 1) vid.next = v.order === 'random' && n > 2 ? (vid.clipIdx + 1 + Math.floor(Math.random() * (n - 1))) % n : (vid.clipIdx + 1) % n;
       let m = cycle ? clips[vid.clipIdx % Math.max(1, n)] : byId(v.clip) || clips[0];
       const ck = ST.clock?.();
       // beats: jumps, a bar played backwards now and then, the next clip every few bars
@@ -520,7 +521,7 @@ void main() { vec2 q = (v - .5) * uS / uZ + .5; vec3 c = texture(uT, q).rgb; flo
         if (e && every && b % every === 0 && e.el.duration) e.el.currentTime = v.land === 'start' ? 0 : Math.random() * e.el.duration;
         if (b % 4 === 0) vid.dir = Math.random() < v.reverse / 100 ? -1 : 1;
       }
-      if (cycle && n > 1) mediaEl(clips[(vid.clipIdx + 1) % n]); // the next clip loads ahead: no black frame when it comes
+      if (cycle && n > 1) mediaEl(clips[vid.next]); // the next clip loads ahead: no black frame when it comes
       // a new clip: the last one stays on screen until the new one has a picture, then fades out over it (Fade)
       if (vid.cur !== (m?.id ?? null)) {
         const ready = m && mediaTex(m);
@@ -784,7 +785,7 @@ vyCol = uCM < .5 ? vec3(1.) : texture(uPalT, vec2(clamp(cx, .02, .98), .5)).rgb;
   }
   // built ahead, one shape per quiet moment, then the grid sent to the GPU (into a 4-pixel target, never seen)
   ST.warm3d = () => [...Object.keys(PRIM).map(k => () => primArrays(k)), () => {
-    primTo('knot', 1); const rt = d3.rt ||= new T.WebGLRenderTarget(4, 4), sc = new T.Scene(), pg = primGeo();
+    const pg = d3.pg || primGeo(); if (!pg.to) primTo('knot', 1); const rt = d3.rt ||= new T.WebGLRenderTarget(4, 4), sc = new T.Scene();
     sc.add(new T.Mesh(pg.g, d3.warm[5]), new T.LineSegments(pg.lines, d3.warm[1]), new T.Points(pg.g, d3.warm[3])); // the morph kinds: solid, wire, points
     R3.resetState(); R3.setRenderTarget(rt); R3.render(sc, d3.cam); R3.setRenderTarget(null); R3.resetState(); size(glc.width, glc.height);
   }];
@@ -1104,10 +1105,10 @@ onmessage = ({ data: { b, th, lo, min, max } }) => {
       pairs.sort((a, b) => a[0] - b[0]);
       const gotB = new Set();
       for (const [d, bi, ti] of pairs) if (d < .18 && !gotB.has(bi) && !used.has(ti)) { gotB.add(bi); used.add(ti); const t = T[ti]; t.to = blobs.list[bi]; t.seen = now; t.hits++; }
-      blobs.list.forEach((b, bi) => { if (!gotB.has(bi)) T.push({ id: 0, to: b, box: b.slice(), seen: now, born: now, hits: 1 }); });
+      blobs.list.forEach((b, bi) => { if (!gotB.has(bi)) T.push({ id: 0, to: b, box: b.slice(), seen: now, hits: 1 }); });
     }
     const keep = v.hold, k = 1 - (v.smooth / 100) ** (au.dt * 60 / 2.5); // the easing per frame: 0% smoothing follows at once
-    blobs.tracks = T.filter(t => now - t.seen <= keep + 1);
+    blobs.tracks = T.filter(t => now - t.seen <= Math.max(keep, 120)); // the worker answers a frame or two later: a track must outlive that
     for (const t of blobs.tracks) {
       for (let i = 0; i < 4; i++) t.box[i] += (t.to[i] - t.box[i]) * k;
       if (!t.id && t.hits >= v.confirm) t.id = blobs.next++; // shown, and numbered, once it is sure
@@ -1177,11 +1178,11 @@ void main() {
 }`];
   const ISPEC = [['ivoice', 'Voice → glow', 'range', 40, 0, 100, '%'], ['isynth', 'Synth → colour', 'range', 30, 0, 100, '%'], ['iswell', 'Strings & brass → swell', 'range', 30, 0, 100, '%']];
   for (const c in looks) looks[c].ctl.push(...ISPEC);
-  let hueT = 0;
+  let hueT = 0, hueAt = -1;
   ST.sway = (W, H, v) => {
     const syn = inst.synth * v.isynth / 100, sw = Math.max(inst.strings, inst.brass) * v.iswell / 100;
     // the colours drift while the synth plays, then find their way back the short way round
-    hueT = syn > .03 ? (hueT + au.dt * syn * .08) % 1 : hueT + ((hueT > .5 ? 1 : 0) - hueT) * Math.min(1, au.dt * .4);
+    if (hueAt !== au.t) hueAt = au.t, hueT = syn > .03 ? (hueT + au.dt * syn * .08) % 1 : hueT + ((hueT > .5 ? 1 : 0) - hueT) * Math.min(1, au.dt * .4);
     const z = 1 + sw * (.06 + au.mid * .05), h = hueT * Math.min(1, v.isynth / 10);
     if (z < 1.002 && Math.min(h, 1 - h) < .002) return;
     const t = grab('sway', W, H), P = use('sway'); full(P); tex(0, t, P, 'uT');
@@ -1189,5 +1190,5 @@ void main() {
   };
   ST.voiceGlow = v => inst.voice * (v.ivoice ?? 0) * .5;
 
-  ST.listen = listen; ST.au = au; ST.pals = PALS; ST.palRGB = palRGB; ST.three = three;
+  ST.listen = listen; ST.pals = PALS; ST.palRGB = palRGB; ST.three = three;
 })();
