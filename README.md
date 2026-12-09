@@ -4,7 +4,7 @@ Vybra on an LED wall, driven by the DJ. A Mac app that runs Vybra's own engine a
 
 ## Download
 
-Vybra Stage runs on Macs with Apple silicon (M1 or later). Pick one of the two routes.
+**[Download page](https://stearde.github.io/vybra/stage/)**. Vybra Stage runs on Macs with Apple silicon (M1 or later). Pick one of the two routes.
 
 **Quickest: one line in Terminal.** Open Terminal (Applications › Utilities), paste this and press Return:
 
