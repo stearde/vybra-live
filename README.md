@@ -2,6 +2,14 @@
 
 Vybra on an LED wall, driven by the DJ. A Mac app that runs Vybra's own engine and adds what a set needs: the mixer as input, a full-screen wall output, Syphon, Ableton Link, MIDI learn and a blackout.
 
+## Download
+
+**[Vybra Stage for Mac (Apple silicon)](https://github.com/stearde/vybra-stage/releases/latest/download/Vybra-Stage-mac-arm64.zip)**: unzip it and drag Vybra Stage into Applications.
+
+The app is not notarized by Apple, so the first time macOS refuses to open it: right-click it › **Open** › **Open**. On recent macOS versions, open it once, then go to System Settings › Privacy & Security and press **Open Anyway**. After that it opens normally.
+
+The first launch shows a short animated tour of the controls; it is in Help › Vybra Stage tour any time.
+
 ## A night with it
 
 1. **Open Vybra Stage** (in Applications). The first time, allow the microphone: that is how it hears the mixer. Allow the local network too: that is how it finds Link.
@@ -30,7 +38,7 @@ The **LIVE panel** on the left always says what is on air, and warns in colour w
 
 ## Notes
 
-- Syphon is a pixel copy, capped at about 1080p's pixel count (3840×1080 goes out as 2693×769; the VJ software scales it back) and at 60 fps, and it only copies while a client is connected. Copying pixels out of WebGL costs about 4 ms per 8 MB, so a full-size copy would cost frames. The HDMI wall is always full resolution.
+- Syphon is a pixel copy, capped at about 1080p's pixel count (3840×1080 goes out as 2693×769; the VJ software scales it back) and at 60 fps, and it only copies while a client is connected. The copy is made by two background workers, never by the thread that draws, so it costs the wall no frames. The HDMI wall is always full resolution.
 - A rectangular plate fills the wall edge to edge; on a very wide wall raise Grain count if the lines look thin.
 
 ## Develop
@@ -40,6 +48,7 @@ npm install          # npm 11 asks to approve the install scripts of electron, a
 npm run rebuild      # builds Ableton Link for Electron
 npm start            # runs from source, with ../Vybra as the engine (or double-click "Avvia Vybra Stage.command")
 npm test             # a whole night end to end: input, wall, wide plate, Link peer, Syphon client, scenes, Auto, blackout, MIDI learn, display hotplug, restart
+npm run test:mixer   # a virtual two-deck mix (128 BPM, crossfade) played into the input, with a Link peer and a Syphon client: notes, figures, beats, Auto, frame times
 npm run dist         # builds dist/…/Vybra Stage.app with its own copy of Vybra; VYBRA_APP=<its binary> npm test tests it
 ```
 

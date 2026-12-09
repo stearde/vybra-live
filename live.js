@@ -84,7 +84,7 @@
   /* ---- outputs: the LED wall (a window on the external display) and Syphon (Resolume, MadMapper…).
      The plate is drawn once per frame at the wall's size (1920×1080 for Syphon alone) and goes to both */
   let wall = null;
-  const sy = { on: false, clients: false, inflight: 0, sent: 0 };
+  const sy = { on: false, clients: false, sent: 0 };
   // a wall window that has no size yet (just opened) doesn't count: 0/0 would make the plate's proportions NaN
   const outSize = () => wall?.c.width && wall.c.height ? [wall.c.width, wall.c.height] : sy.on ? [1920, 1080] : null;
   // the screen is always the plate, drawn the way the outputs show it (the scene's colour and style); Vybra's poster view never opens
@@ -103,44 +103,38 @@
     wall = { w, c, cx: c.getContext('2d', { alpha: false }) };
   }
   L.on('out', () => (wall && !wall.w.closed) || openWall()); // closing is done by the app; tick() notices
-  L.on('syphon', d => { sy.on = d.on; sy.clients = d.clients; if (!d.on) sy.inflight = 0; dirty = true; });
-  L.on('syphon-ack', () => { sy.inflight = Math.max(0, sy.inflight - 1); });
+  L.on('syphon', d => { sy.on = d.on; sy.clients = d.clients; dirty = true; });
 
-  // Syphon readback. Copying pixels out of WebGL costs ~4 ms per 8 MB whatever the method (pixel buffers, fences, VideoFrame were
-  // all measured), so the GPU first scales the plate to at most ~1080p's pixel count; Resolume/MadMapper scale it back to the wall.
-  // Then into one of three pixel buffers, each fenced (three: a heavy look can take more than a frame to land); the newest one whose fence has passed is sent, so the page never waits on the GPU
-  // and Syphon always gets the freshest frame. At most two frames in flight to the app (the send copies the pixels): no queue, no lag
-  const MAXPX = 1920 * 1080, SLOTS = 3, pbo = [], fence = Array(SLOTS).fill(null), age = Array(SLOTS).fill(0);
-  let pw = 0, ph = 0, px = null, fbo = null, rb = null, count = 0;
-  const drop = i => { gl.deleteSync(fence[i]); fence[i] = null; };
-  function readOut(W, H) {
-    const k = Math.min(1, Math.sqrt(MAXPX / (W * H))), w = Math.floor(W * k), h = Math.floor(H * k);
-    if (w !== pw || h !== ph) {
-      for (let i = 0; i < SLOTS; i++) { pbo[i] ||= gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo[i]); gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ); if (fence[i]) drop(i); }
-      rb ||= gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rb); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
-      fbo ||= gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
-      px = new Uint8Array(w * h * 4); pw = w; ph = h;
-    }
-    // this frame goes into a free buffer, or replaces the oldest one still waiting
-    let a = fence.indexOf(null);
-    if (a < 0) a = age.indexOf(Math.min(...age));
-    if (fence[a]) drop(a);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
-    gl.blitFramebuffer(0, 0, W, H, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo[a]);
-    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0); fence[a] = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); age[a] = ++count; gl.flush();
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); // Vybra's own readPixels write to client memory
-  }
-  // sending runs every refresh, not only when a picture is drawn: a copy that lands between two drawings goes out at once
-  function syphonSend() {
+  // Syphon. Reading 8 MB back out of WebGL blocks whoever does it ~10 ms, and handing it to the app ~3 ms more: on the page's own
+  // thread that cost a 120 Hz refresh every other frame. So the page only snapshots the plate (createImageBitmap: a GPU copy, it
+  // doesn't wait) and a worker reads it back, scales it to at most ~1080p's pixel count (Resolume/MadMapper scale it back to the wall)
+  // and posts it to the app through a message port. Two readers take turns (one needs more than a 60 fps frame), each one frame at a
+  // time, at most 60 a second: no queue, no lag
+  const MAXPX = 1920 * 1080, READER = `let port, c, cx;
+onmessage = ({ data: d }) => {
+  if (d.port) { port = d.port; return; }
+  if (!c || c.width !== d.w || c.height !== d.h) { c = new OffscreenCanvas(d.w, d.h); cx = c.getContext('2d', { alpha: false, willReadFrequently: true }); }
+  cx.drawImage(d.b, 0, 0, d.w, d.h); d.b.close();
+  const px = cx.getImageData(0, 0, d.w, d.h).data;
+  port.postMessage({ px, w: d.w, h: d.h, n: d.n }); postMessage(0); // copied, not transferred: a transferred buffer reaches the app as null
+};`;
+  let readers = null, pw = 0, ph = 0, seq = 0;
+  function syphonOut(W, H) {
     const now = performance.now();
-    if (!pw || sy.inflight >= 2 || now - sy.sent <= 15.5) return; // 60 fps is what VJ software runs at: more would only cost the page time
-    let best = -1;
-    for (let i = 0; i < SLOTS; i++) if (fence[i] && gl.getSyncParameter(fence[i], gl.SYNC_STATUS) === gl.SIGNALED && (best < 0 || age[i] > age[best])) best = i;
-    if (best < 0) return;
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo[best]); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    for (let i = 0; i < SLOTS; i++) if (fence[i] && age[i] <= age[best]) drop(i); // this frame and anything older are done
-    sy.inflight++; sy.sent = now; L.frame(px, pw, ph);
+    if (!(sy.on && sy.clients) || now - sy.sent < 15.5) return;
+    readers ||= [0, 1].map(() => {
+      const r = { w: new Worker(URL.createObjectURL(new Blob([READER], { type: 'text/javascript' }))), busy: false }, ch = new MessageChannel();
+      window.postMessage('vybra-syphon-port', '*', [ch.port2]); // the preload hands it to the app
+      r.w.postMessage({ port: ch.port1 }, [ch.port1]);
+      r.w.onmessage = () => { r.busy = false; };
+      return r;
+    });
+    const r = readers.find(r => !r.busy);
+    if (!r) return;
+    const k = Math.min(1, Math.sqrt(MAXPX / (W * H)));
+    pw = Math.floor(W * k); ph = Math.floor(H * k); r.busy = true; sy.sent = now;
+    const w = pw, h = ph, n = ++seq;
+    createImageBitmap(glc).then(b => r.w.postMessage({ b, w, h, n }, [b]), () => { r.busy = false; });
   }
 
   // blackout: a black layer over the plate, faded in and out over half a second; it reaches the wall, Syphon and the control screen
@@ -154,19 +148,26 @@
   L.on('blackout', v => { fadeTo = v ? 1 : 0; });
 
 
-  let drawnAt = 0;
+  // the refresh's own clock, the same for every callback in it: timing the cap after a variable amount of work let a draw
+  // slip one refresh early, then skip two (the wall at 52 fps in uneven steps)
+  let drawnAt = 0, fastScreen = false;
+  const frameT = () => document.timeline.currentTime ?? performance.now(), draws = t => t - drawnAt >= 12;
+  // on a 120 Hz screen while on air the vibration field (~3 ms with music) is rebuilt only in the refreshes that draw, right before
+  // the drawing: one rebuild per picture, none wasted
+  const baseBuild = buildField;
+  buildField = () => { if (!(fastScreen && outSize() && !draws(frameT()))) baseBuild(); };
   renderPlate = () => {
     // on air, at most 60 pictures a second: LED walls and VJ software run at 60, and on a 120 Hz Mac screen drawing every
     // refresh would double the GPU's work and leave the Syphon copy no room. Off air the screen gets its full rate
-    const now = performance.now();
-    if (outSize() && now - drawnAt < 12) return;
+    const now = frameT();
+    if (outSize() && !draws(now)) return;
     drawnAt = now;
     // the plate takes the output's proportions, so it fills it edge to edge; a round plate fits its height. Off air: a square
     const [W, H] = outSize() || [cv.width, cv.width], ds = W > 1400 ? 2048 : 1024;
     setAspect(W / H);
     drawGPU(W, H, H, posterLook(ds));
     if (fade > .001) blackLayer();
-    if (sy.on && sy.clients) readOut(W, H);
+    syphonOut(W, H);
     if (wall) wall.cx.drawImage(glc, 0, 0);
     const s = cv.width, k = s / Math.max(W, H); // the control screen shows the output's picture, letterboxed
     cx2.fillStyle = '#000'; cx2.fillRect(0, 0, s, s);
@@ -308,13 +309,13 @@
   }
 
   /* ---- every frame: outputs, blackout fade, Link beats; the panel a few times a second */
-  let lastBeat = -1, t0 = performance.now(), fr = 0;
+  let lastBeat = -1, t0 = performance.now(), fr = 0, rate = 1 / 60;
   L.on('link', d => { lk = d; });
   (function tick(t) {
     const dt = Math.min(.1, (t - t0) / 1000 || 0); t0 = t;
     if (wall?.w.closed) { wall = null; dirty = true; }
     dirty = true; // full frame rate: flow, grain and glow keep moving
-    if (sy.on && sy.clients) syphonSend();
+    rate += ((dt || rate) - rate) * .05; fastScreen = rate < .012;
     if (fade !== fadeTo) fade = fadeTo > fade ? Math.min(fadeTo, fade + dt * 2) : Math.max(fadeTo, fade - dt * 2);
     if (amp > 0) heardAt = t;
     if (lk?.peers) {

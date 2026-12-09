@@ -14,6 +14,16 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   const logs = [];
   page.on('console', m => logs.push(m.type() + ': ' + m.text())); page.on('pageerror', e => logs.push('ERR ' + e.message));
   await page.waitForFunction(() => window.__vybraLive, null, { timeout: 15000 });
+
+  /* the tour opens by itself the first time, walks through the controls, and once done it stays closed */
+  await page.waitForFunction(() => window.__vybraTour && !document.getElementById('tour').hidden, null, { timeout: 5000 });
+  const tour = [];
+  for (let i = 0; i < 12 && await page.evaluate(() => !document.getElementById('tour').hidden); i++) {
+    tour.push(await page.evaluate(() => document.querySelector('#tourCard h2').textContent));
+    await page.keyboard.press('ArrowRight'); await page.waitForTimeout(300);
+  }
+  step('tour', tour.join(' › '));
+  ok(tour.length === 10 && new Set(tour).size === 10 && await page.evaluate(() => document.getElementById('tour').hidden && localStorage.getItem('vybraLive.tour') === 'done'), 'tour: ten steps, then closed');
   const menu = (...labels) => app.evaluate(({ Menu }, labels) => {
     let items = Menu.getApplicationMenu().items;
     for (const l of labels.slice(0, -1)) items = items.find(i => i.label === l).submenu.items;
@@ -180,9 +190,10 @@ const step = (name, v) => console.log(name.padEnd(32), typeof v === 'string' ? v
   app = await launch(); page = await app.firstWindow();
   await page.waitForFunction(() => window.__vybraLive, null, { timeout: 15000 });
   await page.waitForTimeout(2500);
-  const again = { windows: await titles(), source: await page.evaluate(() => S.src), output: (await panel()).OUTPUT };
+  const again = { windows: await titles(), source: await page.evaluate(() => S.src), output: (await panel()).OUTPUT, tour: await page.evaluate(() => !document.getElementById('tour').hidden) };
   step('after a restart', again);
   ok(again.windows.includes('Vybra Stage Wall') && /Syphon/.test(again.output) && again.source === 'mic', 'wall, Syphon and listening come back');
+  ok(!again.tour, 'the tour does not come back');
   ok(server(), 'Syphon server back');
 
   /* off air: square plate again, nothing left behind */

@@ -58,9 +58,10 @@ function followDisplays() {
   status();
 }
 
-/* ---- Syphon: the page reads the plate back without waiting on the GPU and sends one frame at a time; the Metal server publishes it.
+/* ---- Syphon: a worker in the page reads the plate back and sends it through a message port; the Metal server publishes it.
    shortcut: a pixel copy (capped at ~1080p's pixel count); an offscreen window's IOSurface would be zero-copy, but Electron 45 leaves
-   a window.open child that is offscreen at 0×0, and a separate window can't share the page's WebGL. Revisit if that changes. */
+   a window.open child that is offscreen at 0×0 and never painting (checked again with setContentSize), and a separate window can't
+   share the page's WebGL. Revisit if that changes. */
 function setSyphon(on) {
   if (!Syphon || !on === !syphon) return;
   if (on) {
@@ -111,6 +112,7 @@ function buildMenu() {
     },
     { role: 'viewMenu' },
     { role: 'windowMenu' },
+    { role: 'help', submenu: [{ label: 'Vybra Stage tour', click: () => send('tour') }] },
   ]));
 }
 
@@ -152,7 +154,7 @@ app.whenReady().then(() => {
     w.on('closed', () => { wallWin = null; cfg.wall = false; save(); buildMenu(); status(); });
   });
   win.webContents.on('did-finish-load', async () => {
-    await win.webContents.executeJavaScript(fs.readFileSync(path.join(__dirname, 'live.js'), 'utf8'));
+    for (const f of ['live.js', 'tour.js']) await win.webContents.executeJavaScript(fs.readFileSync(path.join(__dirname, f), 'utf8'));
     // the show comes back as it was
     if (syphon) send('syphon', { on: true, clients: syClients }); else if (cfg.syphon) setSyphon(true);
     if (cfg.wall && !wallWin) toggleWall(true);
@@ -167,10 +169,12 @@ app.whenReady().then(() => {
   win.on('closed', () => { win = null; app.quit(); });
   ipcMain.on('devices', (e, list) => { devices = list; inputId = list.find(d => d.selected)?.deviceId || inputId; buildMenu(); });
   ipcMain.on('cmd', (e, c) => commands[c]?.());
-  ipcMain.on('syphon-frame', (e, px, w, h) => {
-    // RGBA rows bottom-up, as WebGL reads them
-    if (syphon) syphon.publishImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), { x: 0, y: 0, width: w, height: h }, { width: w, height: h }, true);
-    e.sender.send('syphon-ack');
+  let sySeq = 0; // two readers take turns: a frame that arrives after a newer one is dropped
+  ipcMain.on('syphon-port', e => {
+    const port = e.ports[0]; sySeq = 0; // a reloaded page counts from 1 again
+    // RGBA rows top-down, as a canvas reads them
+    port.on('message', ({ data }) => { const { px, w, h, n } = data || {}; if (n < sySeq) return; sySeq = n; if (syphon && px?.length === w * h * 4) syphon.publishImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), { x: 0, y: 0, width: w, height: h }, { width: w, height: h }, false); });
+    port.start();
   });
   for (const ev of ['display-added', 'display-removed']) screen.on(ev, () => { buildMenu(); followDisplays(); });
   // a full-screen wall hides that display's menu bar, which macOS reports as a change of its work area: only a new resolution or scale counts,
