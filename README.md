@@ -25,10 +25,14 @@ The first launch asks for the language (English or Italian), then shows a short 
 3. **Wall** (⌘E): a full-screen output on the LED processor's display (the first external one, or the one picked in Live › Wall display). With no external display it opens a preview window. Plug the processor in mid-set and the wall moves there.
 4. **Syphon**: a server called "Vybra Stage" for Resolume, MadMapper or VDMX.
 5. Play. The picture follows the notes and the kick; with Link on, changes land on the DJ software's beats.
-6. Pick a **visual** (⌘1–6) and one of its eight **presets** (keys 1–8, or a pad mapped with MIDI learn). With Link on, a preset lands on the next beat.
-7. Or press **Auto**: the visual's next preset comes every 16 bars, on the downbeat, and the button counts the bars left. Without Link it changes every 30 seconds. Picking a preset by hand restarts the count.
+6. Pick a **visual** (⌘1–6) and one of its **presets** (keys 1–8, a key of the preset's own, or a pad mapped with MIDI learn). With a beat (Link's, or the tempo heard in the music) a preset lands on the next one.
+7. Or press **Auto**: the visual's next preset comes every 16 bars, on the downbeat, and right on a drop (the kick back after a break); the button counts the bars left. With no beat it changes every 30 seconds. Picking a preset by hand restarts the count.
 
-The **Live** card on the right is all a set needs: the visual, its presets, its few controls (the rest under **More settings**) and the input's Sensitivity. Every change morphs into place: faders glide (one bar with Link), and the old picture leaves in patches while the new one is already there. To keep a look you made, press **Save** and then a preset (or Shift-click it): each visual keeps its own eight.
+The **Live** card on the right is all a set needs: the visual, its presets, its few controls (the rest under **More settings**) and the input's Sensitivity. Every change morphs into place, over one bar when there is a beat: faders glide, palettes glide colour by colour, a shape flows into the next (the particles fly to their new places; the 3D shapes bend vertex by vertex), another visual comes in through the one that is still playing, and what can't flow leaves through a soft front over the new picture.
+
+**Presets**: each visual has its own, eight to start with and up to 32. **+** keeps the look on screen as a new one; **Save** and then a preset (or Shift-click it) saves over it. Right-click a preset to rename it, give it a key of its own (it brings the preset back from any visual), save the look here, duplicate, move or delete it.
+
+**BEAT** in the left bar: the tempo (Link's, else heard in the music), what plays (kick, snare, hats, bass, the note; voice, synth, keys, guitar, strings, brass, recognised by YAMNet once a second), and the tempo by hand: **TAP**, **÷2**, **×2**, and **1** on the bar's first beat (without it, the bass line sets where the bar starts).
 
 The **left bar** always says what is on air, and warns in colour when something needs you: no input chosen, the interface unplugged (it reconnects when it is back), no signal, no Link peers, blackout on. A red **LIVE** tally shows over the picture only while the wall or a Syphon client is really on air. The preview takes the output's proportions.
 
@@ -37,7 +41,7 @@ The **left bar** always says what is on air, and warns in colour when something 
 - **Chladni** (⌘1): the sand plate.
 - **Particles** (⌘2): a cloud in a shape (sphere, torus, cube, rings, galaxy) that the bass bends; every kick sends a shock wave through it.
 - **Nebula** (⌘3): streaks bursting from a core on the kick.
-- **3D** (⌘4): a shape (sphere, knot, torus, cube, crystal) or your own model (**GLB, glTF, OBJ, FBX**, animations included), as wireframe, points, solid, facets or its own materials; the bass bends it, the kick ripples it.
+- **3D** (⌘4): a shape (sphere, knot, torus, cube, crystal, flower, star, shell, spring, Möbius) or your own model (**GLB, glTF, OBJ, FBX**, animations included: pick one, they crossfade, and they loop on the beat, the bar or freely), as wireframe, points, solid, facets or its own materials; the bass bends it, the kick ripples it. Position, size, tilt and roll, and up to 25 copies in a line, grid, circle or spiral, the kick travelling through them as a wave.
 - **Mosaic** (⌘5): a glitch collage of blocks over a clip, an image or the plate, reshuffled on the beat, bar or phrase.
 - **Video** (⌘6): your clips, played by the music: louder runs faster, the kick punches in, it jumps on the beat, bar or phrase, sometimes plays backwards, and moves to the next clip.
 
@@ -49,9 +53,10 @@ The **FX** card works over any visual, and every FX moves with the music: **Mirr
 |---|---|
 | ⌘E | Wall on/off |
 | ⌘1–6 | Visual: Chladni, Particles, Nebula, 3D, Mosaic, Video |
-| 1–8 | The visual's presets (Shift: save the look on screen into that preset) |
+| 1–8 | The visual's first eight presets (Shift: save the look on screen into that preset) |
+| a preset's own key | that preset, from any visual (right-click a preset › Shortcut…) |
 | ⌘, | Settings: language, tour |
-| Auto | the next preset every 16 bars, on the downbeat (MIDI-learnable) |
+| Auto | the next preset every 16 bars, on the downbeat, and on a drop (MIDI-learnable) |
 | ⌘B | Blackout (also the big button bottom right): fades every output to black and back |
 | ⌘L | MIDI learn: click a slider, button or switch (the LIVE panel's buttons too), then move a knob, fader or pad |
 
@@ -74,6 +79,10 @@ npm test             # a whole night end to end: input, wall, wide plate, Link p
 npm run test:mixer   # a virtual two-deck mix (128 BPM, crossfade) played into the input, with a Link peer and a Syphon client: notes, figures, beats, Auto, frame times
 npm run dist         # builds dist/…/Vybra Stage.app with its own copy of Vybra; VYBRA_APP=<its binary> npm test tests it
 ```
+
+## Credits
+
+Instrument recognition: YAMNet (Google) and TensorFlow.js, both under the Apache License 2.0 (see `ears/README.md`).
 
 ## Not yet
 

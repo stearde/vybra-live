@@ -32,9 +32,9 @@
     #live .keys button { height: 46px; border-radius: 11px; font-size: 13px; letter-spacing: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
       gap: 2px; padding: 0 12px; text-align: left; }
     #live .keys button small { font-size: 10px; opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-    #live .keys button.on { background: var(--chrome); color: #000; }
+    #live .keys button.on { background: var(--lit); color: #000; }
     #live > span > button { height: 34px; border-radius: 9px; font-size: 12px; letter-spacing: 0; }
-    #live > span > button.on { background: var(--chrome); color: #000; }
+    #live > span > button.on { background: var(--lit); color: #000; }
     .lv-dots { display: flex; gap: 6px; }
     .lv-dots i { width: 100%; height: 6px; border-radius: 3px; background: var(--incasso); box-shadow: var(--incasso-ombra); transition: background .25s, box-shadow .25s; }
     .lv-dots i.on { background: #fff; box-shadow: 0 0 8px #ffffffa0; transition: none; }
@@ -43,6 +43,11 @@
     .lv-inst i { font: 500 9px/1 "Familjen Grotesk", sans-serif; letter-spacing: .08em; font-style: normal; color: var(--c-muted); padding: 4px 5px 3px; border-radius: 5px; background: var(--incasso); box-shadow: var(--incasso-ombra); transition: color .2s, background .2s; }
     .lv-inst i.on { color: #000; background: #fff; transition: none; }
     .lv-inst i:last-child { min-width: 30px; text-align: center; }
+    .lv-inst.lv-ins2 i:last-child { min-width: 0; }
+    .lv-inst i.half { color: #fff; background: #ffffff38; }
+    .lv-tap { display: grid; grid-template-columns: 1.6fr 1fr 1fr 1fr; gap: 4px; margin-top: 4px; }
+    #live .lv-tap button { height: 26px; border-radius: 7px; font-size: 11px; letter-spacing: .04em; padding: 0; }
+    #live .lv-tap button.on { background: var(--lit); color: #000; }
     header .sub { display: none; }
     header { position: relative; }
     /* Vybra's READY/LIVE pill only means "a source is on": the tally below means the outputs are on air */
@@ -75,6 +80,18 @@
       color: #fff; font-size: 12px; text-shadow: 0 1px 2px #000; box-shadow: inset 0 0 0 1px #ffffff1f, 0 2px 4px #0000008c; }
     #lvPads i { font-style: normal; font-size: 11px; opacity: .75; }
     #lvPads span { text-align: left; font-size: 11.5px; line-height: 1.05; }
+    #lvPads button { position: relative; }
+    #lvPads b { position: absolute; top: 6px; right: 6px; font-size: 10px; font-weight: 600; line-height: 1; padding: 3px 5px; border-radius: 5px; background: #000000a0; text-shadow: none; }
+    #lvPads b:empty { display: none; }
+    #lvPads #lvAdd { background: #ffffff0a; box-shadow: inset 0 0 0 1px #ffffff2e; color: var(--c-sec); font-size: 22px; font-weight: 300; align-items: center; justify-content: center; text-shadow: none; }
+    #lvMenu { position: fixed; z-index: 60; min-width: 210px; padding: 5px; border-radius: 12px; background: #1b1c1ff5; box-shadow: 0 10px 30px #000c, inset 0 0 0 1px #ffffff1c; display: flex; flex-direction: column; gap: 1px; }
+    #lvMenu[hidden] { display: none; }
+    #lvMenu button { height: 32px; padding: 0 10px; border-radius: 7px; font-size: 13px; letter-spacing: 0; background: none; box-shadow: none; color: #fff; display: flex; align-items: center; justify-content: space-between; }
+    #lvMenu button:hover:not(:disabled), #lvMenu button:focus-visible { background: #ffffff1f; outline: none; }
+    #lvMenu button:disabled { opacity: .35; }
+    #lvMenu kbd { font: inherit; font-size: 11px; color: var(--c-sec); }
+    #lvMenu hr { border: 0; height: 1px; background: #ffffff14; margin: 4px 6px; }
+    .lv-rename { position: fixed; z-index: 60; font: inherit; font-size: 12px; padding: 0 8px; border-radius: 9px; border: 0; background: #000; color: #fff; box-shadow: 0 0 0 2px #fff; }
     #lvPads button.on { box-shadow: 0 0 0 2px var(--c-bg), 0 0 0 4px #fff; }
     #lvPads button.arm { animation: lvArm .25s steps(1) infinite; }
     @keyframes lvArm { 50% { box-shadow: 0 0 0 2px var(--c-bg), 0 0 0 4px #ffffff40; } }
@@ -99,12 +116,46 @@
   const sLink = sec(t('BEAT')), rLink = status(sLink), dots = add('span', sLink, { className: 'lv-dots', innerHTML: '<i></i><i></i><i></i><i></i>' });
   // what is heard in the mix, lit as it plays: kick, snare or clap, hats, bass, and the note the figure follows
   const inst = add('span', sLink, { className: 'lv-inst', title: t('What Vybra Stage hears in the mix'), innerHTML: `<i>${t('KICK')}</i><i>${t('SNARE')}</i><i>${t('HATS')}</i><i>${t('BASS')}</i><i>—</i>` }), instOn = [0, 0, 0, 0];
+  // and the instruments, recognised in the sound (YAMNet, looks.js): lit while they play, half lit while they are faint
+  const INST = [['voice', 'VOICE'], ['synth', 'SYNTH'], ['keys', 'KEYS'], ['guitar', 'GUITAR'], ['strings', 'STRINGS'], ['brass', 'BRASS']];
+  const ins2 = add('span', sLink, { className: 'lv-inst lv-ins2', title: t('The instruments recognised in the mix, once a second'), innerHTML: INST.map(([, l]) => `<i>${t(l)}</i>`).join('') }), ins2On = INST.map(() => '');
   function instruments() {
     const au = stage.au; if (!au) return;
     const v = [au.kick > .5, au.snare > .5, au.hat > .5, au.bass > .55];
     for (let i = 0; i < 4; i++) if (v[i] !== instOn[i]) { instOn[i] = v[i]; inst.children[i].classList.toggle('on', v[i]); }
     const n = amp > 0 ? noteName() : '—';
     if (inst.lastChild.textContent !== n) inst.lastChild.textContent = n;
+    INST.forEach(([k], i) => {
+      const x = au.inst?.[k] || 0, c = x > .3 ? 'on' : x > .1 ? 'half' : '';
+      if (c !== ins2On[i]) { ins2On[i] = c; ins2.children[i].className = c; }
+    });
+  }
+  // the tempo by hand: TAP (four taps or more), half or double the tempo heard, and "1": the beat just played starts the bar
+  const tapRow = add('span', sLink, { className: 'lv-tap', innerHTML: `<button id="lvTap" title="${t('Tap the tempo: four taps or more')}">TAP</button><button id="lvHalf" title="${t('Half the tempo heard')}">÷2</button><button id="lvDouble" title="${t('Double the tempo heard')}">×2</button><button id="lvOne" title="${t('The bar starts here: press it on the one')}">1</button>` });
+  let barSet = 0;
+  const oneNow = () => { const ck = clock(); if (!ck) return; const r = Math.round(ck.beat(performance.now())); bar -= ((r % 4) + 4) % 4; barSet = performance.now(); downs.fill(0); };
+  let tapT = 0;
+  $('lvTap').onpointerdown = () => {
+    const n = stage.tempo?.tap(performance.now()); $('lvTap').textContent = n < 4 ? '•'.repeat(n) : 'TAP';
+    clearTimeout(tapT); tapT = setTimeout(() => { $('lvTap').textContent = 'TAP'; }, 2100); // the taps count again after a pause
+  };
+  $('lvHalf').onclick = () => stage.tempo?.scale(.5);
+  $('lvDouble').onclick = () => stage.tempo?.scale(2);
+  $('lvOne').onclick = oneNow;
+  // with no "1" pressed, the bar follows the music: a bass line (the note the figure follows) tends to change on the bar's first
+  // beat. Changes that land on a beat are counted by the beat's place in the bar; one place well ahead of the rest becomes the one
+  const downs = new Float32Array(4);
+  let downNote = -1;
+  function downbeat(ck, t) {
+    if (barSet || amp <= 0 || note === downNote) return;
+    downNote = note;
+    if (note < 0) return;
+    const x = ck.beat(t), r = Math.round(x);
+    if (Math.abs(x - r) > .2) return;
+    for (let i = 0; i < 4; i++) downs[i] *= .97;
+    downs[((r % 4) + 4) % 4] += 1;
+    const best = downs.indexOf(Math.max(...downs)), rest = [...downs].sort((a, b) => b - a)[1];
+    if (best && downs[best] > 6 && downs[best] > 1.8 * Math.max(rest, downs[0])) { bar -= best; downs.fill(0); }
   }
   // OUTPUT: what is on air, and the two outputs as switches that say where they go
   const sOut = sec(t('OUTPUT')), rOut = status(sOut), keys = add('div', sOut, { className: 'keys' });
@@ -227,28 +278,30 @@ onmessage = ({ data: d }) => {
   L.on('blackout', v => { fadeTo = v ? 1 : 0; });
 
   // scene changes morph instead of cutting: the faders glide to the new scene (ease in and out) so the figure and the motion change
-  // smoothly; what can't glide (colour map, material, plate shape) dissolves: the last picture is kept and fades out over the new
+  // smoothly; what can't glide (colour map, material, plate shape) dissolves: the last picture is kept and leaves over the new
   // one while the sand finds its new lines. Both reach the wall, Syphon and the control screen
-  // with Link the faders take one bar to arrive, so the change breathes with the music; without it 1.6 s
-  const DISSOLVE = 1400, ease = x => x < .5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2;
+  // with a beat (Link's or the music's) both take one bar, so the change breathes with the music; without it 1.6 s
+  const ease = x => x < .5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2;
   // the beat: Ableton Link's when a DJ app shares it, else the tempo heard in the music (looks.js); null when neither is known.
   // beat(now) is the beats counted, with the fraction; the two objects are reused, the clock is asked several times a frame
-  const LINK = { link: true, bpm: 0, beat: () => lk.beat + (Date.now() - lk.at) / 60000 * lk.bpm }, HEARD = { link: false, bpm: 0, beat: n => stage.tempo.beat(n) };
+  // bar: where the bar starts, in beats (the DJ's "1", or what the bass line says, below), for either clock
+  let bar = 0;
+  const LINK = { link: true, bpm: 0, beat: () => lk.beat + (Date.now() - lk.at) / 60000 * lk.bpm + bar }, HEARD = { link: false, bpm: 0, beat: n => stage.tempo.beat(n) + bar };
   const clock = stage.clock = () => {
     if (lk?.peers && lk.bpm > 0) { LINK.bpm = lk.bpm; return LINK; }
     if (stage.tempo?.locked()) { HEARD.bpm = stage.tempo.bpm; return HEARD; }
     return null;
   };
-  const glideMs = () => { const ck = clock(); return ck && ck.bpm > 40 ? Math.min(4000, 4 * 60000 / ck.bpm) : 1600; };
-  let glide = null, swap = null, snap = null, snapAt = -1e9, P_SNAP = null, gliding = false, seed = 0;
+  const glideMs = stage.glideMs = () => { const ck = clock(); return ck && ck.bpm > 40 ? Math.min(4000, 4 * 60000 / ck.bpm) : 1600; };
+  let glide = null, swap = null, snap = null, snapAt = -1e9, snapMs = 1600, P_SNAP = null, gliding = false, seed = 0;
   stage.cut = f => { const g = swap; swap = () => { g?.(); f(); }; }; // a change that dissolves: it happens right after the next picture is kept
   function keep(W, H) { // the picture just drawn, into a texture (a GPU copy)
     if (snap?.w !== W || snap?.h !== H) { if (snap) gl.deleteTexture(snap.t); snap = { t: texture(W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR), w: W, h: H }; }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, snap.t); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, W, H);
-    snapAt = performance.now(); seed = Math.random() * 100;
+    snapAt = performance.now(); snapMs = Math.max(900, glideMs()); seed = Math.random() * 100;
   }
   function dissolve(a, W, H) {
-    if (stage.morph) return stage.morph(snap.t, 1 - a, W, H, seed); // looks.js: the old picture leaves in patches
+    if (stage.morph) return stage.morph(snap.t, 1 - a, W, H, seed); // looks.js: the old picture leaves through a soft front
     P_SNAP ||= prog(FULL_VS, '#version 300 es\nprecision mediump float; in vec2 v; uniform sampler2D uT; uniform float uA; out vec4 o; void main() { o = vec4(texture(uT, vec2(v.x, 1. - v.y)).rgb, uA); }');
     gl.useProgram(P_SNAP.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, snap.t); gl.uniform1i(P_SNAP.u.uT, 0); gl.uniform1f(P_SNAP.u.uA, a);
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
@@ -282,9 +335,9 @@ onmessage = ({ data: d }) => {
     // the plate takes the output's proportions, so it fills it edge to edge; a round plate fits its height. Off air: a square
     const [W, H] = outSize() || [cv.width, cv.width];
     (stage.render || stage.plate)(W, H);
-    const sa = 1 - Math.min(1, (performance.now() - snapAt) / DISSOLVE);
+    const sa = 1 - Math.min(1, (performance.now() - snapAt) / snapMs);
     if (sa > .003) dissolve(sa, W, H);
-    if (swap) { keep(W, H); const f = swap; swap = null; f(); } // the new colour or shape shows from the next picture, under this one
+    if (swap) { keep(W, H); const f = swap; swap = null; stage.cutting = true; try { f(); } finally { stage.cutting = false; } } // the new colour or shape shows from the next picture, under this one
     if (fade > .001) blackLayer();
     syphonOut(W, H);
     if (wall) wall.cx.drawImage(glc, 0, 0);
@@ -308,7 +361,7 @@ onmessage = ({ data: d }) => {
   const SLIDERS = ['cx', 'soft', 'noise', 'zoom', 'flow', 'smear'];
   const plateDefaults = () => [sc('originale', 0, 6, 100, 0, 0, 45), sc('fuoco', 70, 40, 180, 60, 0, 45), sc('elettrico', 85, 35, 160, 70, 10, 60), sc('notte', 75, 40, 170, 50, 0, 40, 'circle'),
     sc('ambra', 95, 30, 130, 85, 0, 55, 'circle'), sc('static', 60, 45, 220, 30, 70, 70), sc('oranje', 80, 40, 150, 60, 20, 50, 'circle'), sc('mono', 55, 50, 200, 30, 0, 80)];
-  const presets = {}; // per visual, eight each; a visual not in here yet starts from visuals.js's defaults
+  const presets = {}; // per visual, eight to start with (up to 32); a visual not in here yet starts from visuals.js's defaults
   try { Object.assign(presets, JSON.parse(get('vybraLive.presets') || '{}')); } catch { }
   if (!presets.chladni) { // before the visuals there were only the plate's eight scenes: they become the plate's presets
     const d = plateDefaults(); let old = [];
@@ -319,9 +372,9 @@ onmessage = ({ data: d }) => {
   let picked = {}; // the preset each visual is on
   try { picked = JSON.parse(get('vybraLive.picked') || '{}'); } catch { }
   const cat = () => stage.cat?.() || 'chladni';
-  const list = () => presets[cat()] ||= JSON.parse(JSON.stringify(stage.defaults?.[cat()] || plateDefaults()));
+  const listOf = c => presets[c] ||= JSON.parse(JSON.stringify(stage.defaults?.[c] || plateDefaults())), list = () => listOf(cat());
   const persistP = () => put('vybraLive.presets', JSON.stringify(presets));
-  let armed = -1, storing = false;
+  let armed = null, storing = false; // armed: { c, i }, the preset that lands on the next beat
   // Auto: the next preset every 16 bars (a phrase in dance music), on the downbeat when Link gives the beat, else every 30 s
   const PHRASE = 16, AUTO_MS = 30000;
   let auto = get('vybraLive.auto') === '1', autoFrom = -1, autoAt = performance.now(), autoLeft = PHRASE; // autoFrom: the Link beat the phrase began on
@@ -330,7 +383,7 @@ onmessage = ({ data: d }) => {
   const deck = document.createElement('details');
   deck.className = 'card'; deck.id = 'lvDeck'; deck.open = true;
   deck.innerHTML = `<summary>Live</summary><div class="body"><div class="row" id="lvPresetRow"><div class="lbl"><span>${t('Presets · keys 1–8')}</span>
-    <div><button id="lvAuto" title="${t('Next preset every 16 bars, on the downbeat (Link’s, or the tempo heard in the music; with neither, every 30 seconds). Picking a preset restarts the count')}">Auto</button>
+    <div><button id="lvAuto" title="${t('Next preset every 16 bars, on the downbeat (Link’s, or the tempo heard in the music; with neither, every 30 seconds), and right on a drop, when the kick comes back after a break. Picking a preset restarts the count')}">Auto</button>
     <button id="lvStore" title="${t('Save the look on screen into a preset: press Save, then the preset (or Shift-click it)')}">${t('Save')}</button></div></div>
     <div id="lvPads"></div></div></div>`;
   aside.prepend(deck);
@@ -342,30 +395,50 @@ onmessage = ({ data: d }) => {
   // a file dropped on the plate would switch the source away from the mixer mid-set (and must not open in the window either)
   for (const ev of ['dragover', 'drop']) document.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); }, true);
 
-  padsEl.innerHTML = Array.from({ length: 8 }, (_, i) => `<button id="lvScene${i + 1}" aria-label="${t('Preset')} ${i + 1}"><i>${i + 1}</i><span></span></button>`).join('');
-  const pads = [...padsEl.children];
+  // the pads: this visual's presets (up to 32) and a + that adds the look on screen as a new one. The first eight answer to keys
+  // 1–8; any preset can have a key of its own, which brings it back from any visual. A right-click (or ctrl-click) opens its menu
+  const MAXP = 32;
+  let pads = [];
+  const KEYS = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Space: '␣', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: '\'', Backslash: '\\', Comma: ',', Period: '.', Slash: '/', Backquote: '`' };
+  const keyName = c => !c ? '' : KEYS[c] || c.replace(/^(Key|Digit)/, '').replace(/^Numpad/, 'Num ');
+  const padName = s => t(stage.pad?.(s)?.name || s.name);
   function paint() {
-    const ps = list(), on = picked[cat()] ?? -1;
+    const ps = list(), on = picked[cat()] ?? -1, arm = armed?.c === cat() ? armed.i : -1;
+    if (pads.length !== ps.length || !$('lvAdd') !== ps.length >= MAXP) {
+      padsEl.innerHTML = ps.map((_, i) => `<button id="lvScene${i + 1}"><i></i><span></span><b></b></button>`).join('')
+        + (ps.length < MAXP ? `<button id="lvAdd" title="${t('New preset: the look on screen')}" aria-label="${t('New preset')}">+</button>` : '');
+      pads = [...padsEl.querySelectorAll('button:not(#lvAdd)')];
+    }
     pads.forEach((b, i) => {
       const s = ps[i];
       const look = stage.pad?.(s) || { name: s.name, c: MAPS[s.map]?.c || [s.plate, s.grain] };
-      const name = t(look.name);
+      const name = t(look.name), keys = [i < 8 && i + 1, keyName(s.key)].filter(Boolean).join(' · ');
       b.style.background = `linear-gradient(180deg, transparent 40%, #000a), linear-gradient(90deg, ${look.c.join(', ')})`;
-      if (b.lastChild.textContent !== name) b.lastChild.textContent = name;
-      b.title = t('{name}: key {n}. Shift-click saves the look on screen here', { name, n: i + 1 });
-      b.classList.toggle('on', i === on); b.classList.toggle('arm', i === armed);
+      const [ni, nm, nk] = b.children;
+      if (nm.textContent !== name) nm.textContent = name;
+      ni.textContent = i < 8 ? i + 1 : ''; nk.textContent = keyName(s.key);
+      b.setAttribute('aria-label', `${t('Preset')} ${i + 1}: ${name}`);
+      b.title = t('{name}: key {n}. Right-click to rename, set a shortcut, move or delete. Shift-click saves the look on screen here', { name, n: keys || '—' });
+      b.classList.toggle('on', i === on); b.classList.toggle('arm', i === arm);
     });
     deck.classList.toggle('storing', storing); $('lvStore').classList.toggle('on', storing);
   }
   stage.paint = () => paint();
-  stage.onCat = () => { armed = -1; paint(); }; // another visual: its own presets on the pads
+  stage.onCat = () => { if (armed?.c !== cat()) armed = null; paint(); }; // another visual: its own presets on the pads
   const fire = el => el.dispatchEvent(new Event('input', { bubbles: true }));
   const pick = (id, v) => $(id).querySelector(`[data-v="${v}"]`)?.click();
-  function recall(i) {
-    const c = cat(), s = list()[i]; armed = -1; picked[c] = i; put('vybraLive.picked', JSON.stringify(picked));
+  // a preset of visual c (this one unless a shortcut says otherwise): another visual comes in live, and what the plate can't glide
+  // then is set at once, as the plate isn't on screen yet
+  const atOnce = f => { stage.cutting = true; try { f(); } finally { stage.cutting = false; } };
+  function recall(i, c = cat()) {
+    const s = listOf(c)[i];
+    armed = null;
+    if (!s) return paint();
+    const switching = c !== cat();
+    picked[c] = i; put('vybraLive.picked', JSON.stringify(picked));
     glide = { t0: performance.now(), ms: glideMs(), from: {}, to: {} };
     if (c === 'chladni') {
-      if (s.shape !== S.shape || s.mat !== S.mat || s.map !== S.map || s.plate !== S.plate || s.grain !== S.grain) stage.cut(() => {
+      if (s.shape !== S.shape || s.mat !== S.mat || s.map !== S.map || s.plate !== S.plate || s.grain !== S.grain) (switching ? atOnce : stage.cut)(() => {
         if (s.shape !== S.shape) pick('shapeSeg', s.shape);
         if (s.mat !== S.mat) pick('matSeg', s.mat);
         for (const [k, id] of [['plate', 'cPlate'], ['grain', 'cGrain']]) if (s[k] !== S[k]) { $(id).value = s[k]; fire($(id)); }
@@ -383,29 +456,129 @@ onmessage = ({ data: d }) => {
     if (!Object.keys(glide.to).length) glide = null;
     paint();
   }
-  function go(i, store) {
-    if (store) {
+  // the look on screen, as a preset (a renamed preset keeps its name, and its shortcut)
+  const lookNow = was => ({
+    ...(cat() === 'chladni'
+      ? { name: S.map === 'originale' ? MAT[S.mat].name : MAPS[S.map].name, shape: S.shape, mat: S.mat, plate: S.plate, grain: S.grain, map: S.map, ...Object.fromEntries(SLIDERS.map(k => [k, S[k]])), ...stage.save?.() }
+      : { name: was?.name || cat(), ...stage.save?.() }),
+    ...(was?.custom ? { name: was.name, custom: true } : {}), ...(was?.key ? { key: was.key } : {}),
+  });
+  const keepPicked = () => put('vybraLive.picked', JSON.stringify(picked));
+  function go(i, store, c = cat()) {
+    if (store && c === cat()) {
       const ps = list();
-      ps[i] = cat() === 'chladni'
-        ? { name: S.map === 'originale' ? MAT[S.mat].name : MAPS[S.map].name, shape: S.shape, mat: S.mat, plate: S.plate, grain: S.grain, map: S.map, ...Object.fromEntries(SLIDERS.map(k => [k, S[k]])), ...stage.save?.() }
-        : { name: ps[i]?.name || cat(), ...stage.save?.() };
-      persistP(); storing = false; picked[cat()] = i; put('vybraLive.picked', JSON.stringify(picked)); paint(); say(t('Saved into preset {n}.', { n: i + 1 })); return;
+      ps[i] = lookNow(ps[i]);
+      persistP(); storing = false; picked[c] = i; keepPicked(); paint(); say(t('Saved into preset {n}.', { n: i + 1 })); return;
     }
     autoFrom = -1; autoAt = performance.now(); // a preset picked by hand starts a new phrase
-    if (clock()) { armed = i; paint(); } else recall(i); // with a beat (Link's or the music's) the change lands on the next one, like a cue
+    if (clock()) { armed = { c, i }; paint(); } else recall(i, c); // with a beat (Link's or the music's) the change lands on the next one, like a cue
   }
-  padsEl.onclick = e => { const b = e.target.closest('button'); if (b) go(pads.indexOf(b), storing || e.shiftKey); };
-  const nextScene = () => recall(((picked[cat()] ?? -1) + 1) % 8);
+  function addPreset() {
+    const ps = list();
+    if (ps.length >= MAXP) return;
+    const s = lookNow();
+    if (cat() !== 'chladni') Object.assign(s, { name: `${t('Preset')} ${ps.length + 1}`, custom: true });
+    ps.push(s); picked[cat()] = ps.length - 1; persistP(); keepPicked(); paint(); say(t('New preset {n}: the look on screen.', { n: ps.length }));
+  }
+  padsEl.onclick = e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.id === 'lvAdd') return addPreset();
+    go(pads.indexOf(b), storing || e.shiftKey);
+  };
+
+  /* ---- a pad's menu */
+  const menu = document.createElement('div');
+  menu.id = 'lvMenu'; menu.hidden = true; menu.setAttribute('role', 'menu'); document.body.append(menu);
+  let menuAt = -1, capturing = -1;
+  function openMenu(i, x, y) {
+    const ps = list(); menuAt = i;
+    const items = [['rename', 'Rename…'], ['key', 'Shortcut…', keyName(ps[i].key)], ['save', 'Save the look on screen here'], '-', ['dup', 'Duplicate', '', ps.length < MAXP],
+      ['left', 'Move left', '', i > 0], ['right', 'Move right', '', i < ps.length - 1], '-', ['del', 'Delete', '', ps.length > 1]];
+    menu.innerHTML = items.map(m => m === '-' ? '<hr>' : `<button role="menuitem" data-k="${m[0]}"${m[3] === false ? ' disabled' : ''}><span>${t(m[1])}</span><kbd>${m[2] || ''}</kbd></button>`).join('');
+    menu.hidden = false;
+    const r = menu.getBoundingClientRect();
+    menu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px'; menu.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+    menu.querySelector('button:not(:disabled)')?.focus();
+  }
+  const closeMenu = () => { menu.hidden = true; };
+  padsEl.addEventListener('contextmenu', e => {
+    const b = e.target.closest('button');
+    if (!b || b.id === 'lvAdd') return;
+    e.preventDefault(); openMenu(pads.indexOf(b), e.clientX, e.clientY);
+  });
+  document.addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.target)) closeMenu(); }, true);
+  menu.addEventListener('keydown', e => {
+    const bs = [...menu.querySelectorAll('button:not(:disabled)')], k = bs.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); bs[(k + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length]?.focus(); }
+  });
+  menu.onclick = e => { const k = e.target.closest('button')?.dataset.k; if (k) { closeMenu(); act(k, menuAt); } };
+  function act(k, i) {
+    const c = cat(), ps = list(), s = ps[i], name = padName(s);
+    const move = (from, to) => { const p = picked[c]; picked[c] = p === from ? to : p === to ? from : p; [ps[from], ps[to]] = [ps[to], ps[from]]; };
+    if (k === 'rename') return rename(i);
+    if (k === 'key') { capturing = i; say(t('Press a key for “{name}”. Esc cancels, Backspace removes the shortcut.', { name })); return paint(); }
+    if (k === 'save') return go(i, true);
+    if (k === 'dup') { ps.splice(i + 1, 0, { ...JSON.parse(JSON.stringify(s)), key: undefined, name: `${name} 2`, custom: true }); if (picked[c] > i) picked[c]++; }
+    if (k === 'left') move(i, i - 1);
+    if (k === 'right') move(i, i + 1);
+    if (k === 'del') {
+      if (!confirm(t('Delete the preset “{name}”?', { name }))) return;
+      ps.splice(i, 1); picked[c] = picked[c] === i ? undefined : picked[c] > i ? picked[c] - 1 : picked[c];
+      if (armed?.c === c) armed = null;
+    }
+    persistP(); keepPicked(); paint();
+  }
+  // a name typed over the pad: Enter keeps it, Esc doesn't
+  function rename(i) {
+    const s = list()[i], b = pads[i], r = b.getBoundingClientRect(), inp = document.createElement('input');
+    inp.className = 'lv-rename'; inp.maxLength = 32; inp.value = padName(s); inp.setAttribute('aria-label', t('Preset name'));
+    Object.assign(inp.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    document.body.append(inp); inp.focus(); inp.select();
+    let over = false;
+    const done = keep => {
+      if (over) return; over = true;
+      const v = inp.value.trim();
+      if (keep && v) { s.name = v; s.custom = true; persistP(); }
+      inp.remove(); paint();
+    };
+    inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); };
+    inp.onblur = () => done(true);
+  }
+  // a key for a preset: any key but 1–8 (the first eight presets'), Esc, Tab and the modifiers; taken from any preset that had it
+  function takeKey(e) {
+    const i = capturing, s = list()[i];
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (/^(Shift|Meta|Alt|Control|OS|CapsLock)/.test(e.code) || !s) return;
+    capturing = -1;
+    if (e.code === 'Escape') return say('');
+    if (e.code === 'Backspace' || e.code === 'Delete') { delete s.key; persistP(); paint(); return say(t('“{name}” has no shortcut now.', { name: padName(s) })); }
+    if (/^Digit[1-8]$/.test(e.code) || e.code === 'Tab' || e.metaKey || e.ctrlKey) return say(t('{key} is taken: keys 1–8 pick the first eight presets, ⌘ keys are the menu’s.', { key: keyName(e.code) }));
+    for (const ps of Object.values(presets)) for (const p of ps) if (p?.key === e.code) delete p.key;
+    s.key = e.code; persistP(); paint();
+    say(t('{key} → “{name}”, from any visual.', { key: keyName(e.code), name: padName(s) }));
+  }
+  const nextScene = () => recall(((picked[cat()] ?? -1) + 1) % list().length);
   $('lvAuto').onclick = () => { auto = !auto; put('vybraLive.auto', auto ? '1' : ''); autoFrom = -1; autoAt = performance.now(); autoLeft = PHRASE; render(); };
   $('lvStore').onclick = () => { storing = !storing; paint(); say(storing ? t('Now tap the preset to save the look on screen into.') : ''); };
-  // 1–8: a preset of this visual; ⌘1–6: another visual; Shift: save
+  // 1–8: a preset of this visual; ⌘1–6: another visual; Shift: save. A preset's own key: this visual's first, then any other's
   document.addEventListener('keydown', e => {
+    if (capturing >= 0) return takeKey(e);
+    if (!menu.hidden) { if (e.key === 'Escape') { e.preventDefault(); closeMenu(); } return; }
+    if (e.ctrlKey || e.altKey || e.target.matches?.('input:not([type=range]):not([type=checkbox]), select, textarea')) return;
     const n = /^Digit([1-8])$/.exec(e.code);
-    if (!n || e.ctrlKey || e.altKey || e.target.matches?.('input:not([type=range]):not([type=checkbox]), select, textarea')) return;
-    e.preventDefault();
-    if (e.metaKey) { const c = stage.cats?.[n[1] - 1]; if (c) stage.setCat(c); return; }
-    go(n[1] - 1, storing || e.shiftKey);
-  });
+    if (n) {
+      e.preventDefault();
+      if (e.metaKey) { const c = stage.cats?.[n[1] - 1]; if (c) stage.setCat(c); return; }
+      if (n[1] <= list().length) go(n[1] - 1, storing || e.shiftKey);
+      return;
+    }
+    if (e.metaKey || e.repeat) return;
+    for (const c of [cat(), ...Object.keys(presets).filter(x => x !== cat())]) {
+      const i = presets[c]?.findIndex(s => s?.key === e.code) ?? -1;
+      if (i >= 0) { e.preventDefault(); go(i, c === cat() && (storing || e.shiftKey), c); return; }
+    }
+  }, true);
   paint();
 
   /* ---- MIDI learn: click a slider, button or switch, then move a knob, fader or pad */
@@ -473,7 +646,9 @@ onmessage = ({ data: d }) => {
   }
 
   /* ---- every frame: outputs, blackout fade, Link beats; the panel a few times a second */
-  let lastBeat = -1, lastLink = null, t0 = performance.now(), fr = 0, rate = 1 / 60;
+  let lastBeat = -1, lastLink = null, t0 = performance.now(), fr = 0, rate = 1 / 60, lastKickB = -1, kickSeen = 0;
+  // a kick heard in the music since the last beat (the kick band's own hits: Link's beats don't count), caught as it happens
+  const kickSince = () => { const k = kickSeen; kickSeen = 0; return k; };
   L.on('link', d => { lk = d; });
   (function tick(t) {
     const dt = Math.min(.1, (t - t0) / 1000 || 0); t0 = t;
@@ -483,26 +658,34 @@ onmessage = ({ data: d }) => {
     if (glide) glideStep(t);
     if (fade !== fadeTo) fade = fadeTo > fade ? Math.min(fadeTo, fade + dt * 2) : Math.max(fadeTo, fade - dt * 2);
     if (amp > 0) heardAt = t;
+    if (stage.fast?.hit[0]) kickSeen = 1;
     const ck = clock();
     if (ck) {
+      downbeat(ck, t);
       const b = Math.floor(ck.beat(t));
-      if (ck.link !== lastLink || b < lastBeat - 1) { lastBeat = -1; autoFrom = -1; } // another clock (or the heard one re-locked): count afresh
+      if (ck.link !== lastLink || b < lastBeat - 4) { lastBeat = -1; autoFrom = -1; } // another clock (or the heard one re-locked): count afresh
       lastLink = ck.link;
       if (lastBeat >= 0 && b > lastBeat) {
         if (ck.link) kick = Math.max(kick, b % 4 ? .6 : 1); // Link's beats make the sand jump; the music's own kicks already do
         [...dots.children].forEach((d, i) => d.classList.toggle('on', i === b % 4));
         setTimeout(() => dots.children[b % 4].classList.remove('on'), 120); // a flash: the transition fades it
-        if (auto && b % 4 === 0) { // phrases start and end on a downbeat
+        // a drop: the kick back after two bars or more without it. With Auto on, the next preset lands right on it
+        if (lastKickB < 0) lastKickB = b;
+        const quiet = b - lastKickB;
+        if (kickSince()) lastKickB = b;
+        const drop = quiet >= 8 && b === lastKickB;
+        if (auto && drop) { autoFrom = b; armed = null; nextScene(); }
+        else if (auto && b % 4 === 0) { // phrases start and end on a downbeat
           if (autoFrom < 0) autoFrom = b;
-          else if (b - autoFrom >= PHRASE * 4) { autoFrom = b; armed = -1; nextScene(); }
+          else if (b - autoFrom >= PHRASE * 4) { autoFrom = b; armed = null; nextScene(); }
         }
-        if (armed >= 0) recall(armed);
+        if (armed) recall(armed.i, armed.c);
         autoLeft = autoFrom < 0 ? PHRASE : PHRASE - Math.floor((b - autoFrom) / 4);
       }
       lastBeat = b; autoAt = t; // if Link drops out, the 30 s count starts from there
     } else {
       if (lastBeat >= 0) for (const d of dots.children) d.classList.remove('on');
-      lastBeat = -1; lastLink = null; autoFrom = -1; if (armed >= 0) recall(armed);
+      lastBeat = -1; lastLink = null; autoFrom = -1; if (armed) recall(armed.i, armed.c);
       if (auto) { if (t - autoAt >= AUTO_MS) { autoAt = t; nextScene(); } autoLeft = Math.ceil((AUTO_MS - (t - autoAt)) / 1000) + 's'; }
     }
     instruments();

@@ -175,7 +175,8 @@ function startLink() {
 app.whenReady().then(() => {
   // vybra://app/… is Vybra's page; under it /__three/… is three.js (the 3D visual) and /__media/… the DJ's videos, pictures and models.
   // One origin: modules load without CORS, and WebGL may read the videos and pictures
-  const DIRS = { __three: path.join(__dirname, 'node_modules', 'three'), __media: MEDIA };
+  // /__ears/… is the instrument recognition (YAMNet and TensorFlow.js, in a worker)
+  const DIRS = { __three: path.join(__dirname, 'node_modules', 'three'), __ears: path.join(__dirname, 'ears'), __media: MEDIA };
   protocol.handle('vybra', req => {
     const u = new URL(req.url), p = decodeURIComponent(u.pathname), top = p.split('/')[1], root = DIRS[top] || ROOT;
     const file = path.join(root, DIRS[top] ? p.slice(top.length + 1) : p);

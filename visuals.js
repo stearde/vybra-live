@@ -26,7 +26,7 @@
     #vsCat { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
     #vsCat button { height: 44px; border-radius: 11px; font-size: 13px; letter-spacing: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 0 11px; }
     #vsCat button i { font-style: normal; font-size: 10px; opacity: .55; }
-    #vsCat button.on { background: var(--chrome); color: #000; }
+    #vsCat button.on { background: var(--lit); color: #000; }
     .vs-body { display: flex; flex-direction: column; gap: 18px; }
     .vs-body[hidden], .vs-fx[hidden] { display: none; }
     .vs-body .seg, .vs-fx .seg { display: flex; flex-wrap: wrap; }
@@ -42,7 +42,7 @@
     .vs-hint:empty { display: none; }
     #vsFxKeys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     #vsFxKeys button { height: 40px; border-radius: 11px; font-size: 13px; letter-spacing: 0; }
-    #vsFxKeys button.on { background: var(--chrome); color: #000; }
+    #vsFxKeys button.on { background: var(--lit); color: #000; }
     .vs-fx { display: flex; flex-direction: column; gap: 14px; padding-top: 6px; }
     .vs-fx > b { font-size: 11px; letter-spacing: .1em; color: var(--c-sec); font-weight: 500; }
     .maps.vs-pal { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
@@ -54,7 +54,13 @@
 
   const refresh = [], anims = []; // what to redraw when the media library changes; the animation lists, when a model changes or loads
   function control(spec, vals, id, onChange) {
-    const [k, label0, kind, , a, b, unit] = spec, label = t(label0), cid = `${id}-${k}`, set = v => { vals[k] = v; persist(); onChange?.(); };
+    const [k, label0, kind, , a, b, unit] = spec, label = t(label0), cid = `${id}-${k}`, done = () => { persist(); onChange?.(); };
+    // a change by hand: faders and animations move at once; a palette or a shape that can morph morphs; anything else dissolves
+    const set = (v, show) => {
+      if (kind === 'range' || kind === 'anim' || vals[k] === v) { vals[k] = v; return done(); }
+      if (ST.morphs(id.slice(2), k, kind, vals[k], v)) { ST.morphSet(vals, k, v); return done(); }
+      dirty = true; ST.cut(() => { vals[k] = v; done(); show?.(); });
+    };
     if (kind === 'range') {
       const row = el(`<div class="row"><div class="lbl"><span>${label}</span><output id="${cid}V"></output></div><input type="range" id="${cid}" min="${a}" max="${b}" step="1"></div>`);
       const inp = row.querySelector('input'), out = row.querySelector('output'), show = () => { setR(inp, vals[k]); out.textContent = Math.round(vals[k]) + (unit || ''); };
@@ -64,7 +70,7 @@
     if (kind === 'seg') {
       const row = el(`<div class="row"><div class="lbl"><span>${label}</span></div><div class="seg" id="${cid}" role="group" aria-label="${label}">${a.map(([v, tx]) => `<button data-v="${v}">${t(tx)}</button>`).join('')}</div></div>`);
       const seg = row.querySelector('.seg'), show = () => { for (const btn of seg.children) btn.classList.toggle('on', btn.dataset.v === String(vals[k])); };
-      seg.onclick = e => { const v = e.target.closest('button')?.dataset.v; if (v !== undefined) { set(v); show(); } }; show();
+      seg.onclick = e => { const v = e.target.closest('button')?.dataset.v; if (v !== undefined) { set(v, show); show(); } }; show();
       return { row, sync: show };
     }
     if (kind === 'pal') {
@@ -73,7 +79,7 @@
       const box = row.querySelector('.maps'), out = row.querySelector('output');
       for (const btn of box.children) if (btn.dataset.v !== 'source') btn.style.background = `linear-gradient(90deg, ${ST.pals[btn.dataset.v].c.join(', ')})`;
       const show = () => { for (const btn of box.children) btn.classList.toggle('on', btn.dataset.v === vals[k]); out.textContent = t(vals[k] === 'source' ? 'Original' : ST.pals[vals[k]]?.name || ''); };
-      box.onclick = e => { const v = e.target.closest('button')?.dataset.v; if (v) { set(v); show(); } }; show();
+      box.onclick = e => { const v = e.target.closest('button')?.dataset.v; if (v) { set(v, show); show(); } }; show();
       return { row, sync: show };
     }
     if (kind === 'media') { // a list of the library's items of this kind, with Add… and Remove
@@ -91,7 +97,7 @@
         sel.value = vals[k];
         rmB.disabled = !media.list.some(m => m.id === sel.value);
       };
-      sel.onchange = () => { set(sel.value); show(); };
+      sel.onchange = () => { set(sel.value, show); show(); };
       addB.onclick = async () => {
         const before = new Set(media.list.map(m => m.id));
         media.list = await L.media.add(a === 'model' ? 'model' : 'visual');
@@ -149,6 +155,11 @@
     panes[c] = pane(`vs-${c}`, main, more);
   }
   hint.after(...CATS.map(c => panes[c]));
+  for (const id of ['mapSeg', 'matSeg', 'shapeSeg']) $(id).addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (ST.cutting || !b || b.classList.contains('on')) return;
+    e.stopImmediatePropagation(); dirty = true; ST.cut(() => b.click());
+  }, true);
   body.append($('sens').closest('.row')); // the input's sensitivity counts for every visual: last
   function showCat() {
     for (const c of CATS) panes[c].hidden = c !== CV.vis;
@@ -159,16 +170,18 @@
     anims.forEach(f => f()); // a model's animations follow the model
   }
   ST.onModel = () => anims.forEach(f => f());
-  function setVis(c) {
+  // a change of visual: the one leaving keeps playing, live, while the new one comes in through it (xf); it lasts a bar on the beat
+  let xf = null;
+  function setVis(c, live) {
     if (c === CV.vis || !CATS.includes(c)) return;
-    if (CV.vis === 'video') looks.video.stop();
+    if (live) xf = { from: CV.vis, t0: performance.now(), ms: Math.max(900, ST.glideMs?.() || 1600), seed: Math.random() * 100 };
+    else if (CV.vis === 'video') looks.video.stop();
     CV.vis = c; persist(); showCat(); dirty = true;
     if (c === 'shape3d') ST.three();
     ST.onCat?.();
   }
-  // another visual morphs in, like a preset
   ST.cats = CATS; ST.cat = () => CV.vis;
-  ST.setCat = c => { if (c !== CV.vis) ST.cut(() => setVis(c)); };
+  ST.setCat = c => { if (c !== CV.vis) setVis(c, true); };
   $('vsCat').onclick = e => { const c = e.target.closest('button')?.dataset.v; if (c) ST.setCat(c); };
 
   /* ---- the FX card: four switches, on top of any visual; an FX's own settings show while it is on */
@@ -186,12 +199,22 @@
 
   /* ---- drawing: the visual, its glow, then the FX in order. A look that fails falls back to the plate rather than stop the show */
   const failed = {};
-  function plateNeeded() { return CV.vis === 'chladni' || (CV.vis === 'mosaic' && looks.mosaic.needsPlate(CV.cats.mosaic)); }
-  ST.render = (W, H) => {
-    ST.listen(performance.now());
-    const c = CV.vis, look = looks[c], v = CV.cats[c];
+  const usesPlate = c => c === 'chladni' || (c === 'mosaic' && looks.mosaic.needsPlate(CV.cats.mosaic));
+  function plateNeeded() { return usesPlate(CV.vis) || (!!xf && usesPlate(xf.from)); }
+  function drawVis(c, W, H) {
+    const look = looks[c], v = CV.cats[c];
     if (!look || failed[c]) ST.plate(W, H);
     else try { look.draw(W, H, v); if (v.glow) ST.glow(W, H, v.glow); } catch (e) { failed[c] = true; console.error(`${NAMES[c]} failed:`, e); ST.plate(W, H); }
+  }
+  ST.render = (W, H) => {
+    const now = performance.now();
+    ST.listen(now);
+    let x = xf && (now - xf.t0) / xf.ms;
+    if (xf && (x >= 1 || xf.from === CV.vis)) { if (xf.from === 'video' && CV.vis !== 'video') looks.video.stop(); xf = null; }
+    let old = null;
+    if (xf) { drawVis(xf.from, W, H); old = ST.hold(W, H); }
+    drawVis(CV.vis, W, H);
+    if (old) ST.morph(old, x, W, H, xf.seed);
     for (const f of FXS) if (CV.fx[f].on && !failed[f]) try { fx[f].draw(W, H, CV.fx[f]); } catch (e) { failed[f] = true; console.error(`${fx[f].name} failed:`, e); }
   };
   // the sand only moves when the plate is seen
@@ -200,26 +223,32 @@
   /* ---- presets: one keeps its visual's settings and the FX. A plate preset from before the FX turns them off */
   ST.save = () => ({ vis: CV.vis, ui: clean({ cats: CV.vis === 'chladni' ? {} : { [CV.vis]: CV.cats[CV.vis] }, fx: CV.fx }) });
   ST.plan = s => {
-    const vis = s.vis || 'chladni', ui = s.ui || { cats: {}, fx: {} }, swaps = [], glide = {};
-    if (vis !== CV.vis) swaps.push(() => setVis(vis));
-    let cut = vis !== CV.vis; // what changes the picture at once morphs; faders glide; the rest just follows
-    const take = (specs, cur, want, id, sync) => {
+    const vis = s.vis || 'chladni', ui = s.ui || { cats: {}, fx: {} }, swaps = [], glide = {}, other = vis !== CV.vis;
+    // what changes the picture at once dissolves; faders glide; palettes and shapes morph. Another visual comes in live, and the
+    // settings it arrives with are simply set (it isn't on screen yet)
+    let cut = false;
+    const take = (c, specs, cur, want, id, sync) => {
       let changed = false;
       for (const [k, , kind] of specs) {
         if (want[k] === undefined || want[k] === cur[k]) continue;
-        if (kind === 'range') glide[`${id}-${k}`] = [cur[k], want[k]];
-        else { const val = want[k]; swaps.push(() => { cur[k] = val; }); changed = cut = true; }
+        const val = want[k];
+        if (c === vis && other) swaps.push(() => { cur[k] = val; });
+        else if (kind === 'range') { glide[`${id}-${k}`] = [cur[k], val]; continue; }
+        else if (ST.morphs(c, k, kind, cur[k], val)) swaps.push(() => ST.morphSet(cur, k, val));
+        else { swaps.push(() => { cur[k] = val; }); cut = true; }
+        changed = true;
       }
       if (changed) swaps.push(sync);
     };
-    for (const c in ui.cats || {}) if (CV.cats[c]) take(looks[c].ctl, CV.cats[c], ui.cats[c], `v-${c}`, () => { syncs[c].forEach(f => f()); showCat(); });
+    for (const c in ui.cats || {}) if (CV.cats[c]) take(c, looks[c].ctl, CV.cats[c], ui.cats[c], `v-${c}`, () => { syncs[c].forEach(f => f()); showCat(); });
     for (const f of FXS) {
       const want = ui.fx?.[f] || { on: false };
       if (!!want.on !== CV.fx[f].on) { swaps.push(() => { CV.fx[f].on = !!want.on; }); cut = true; }
-      take(fx[f].ctl, CV.fx[f], want, `v-fx-${f}`, () => { });
+      take('fx-' + f, fx[f].ctl, CV.fx[f], want, `v-fx-${f}`, () => { });
       swaps.push(() => fxSync[f]());
     }
     swaps.push(persist);
+    if (other) swaps.unshift(() => setVis(vis, !cut)); // with an FX switching too, the whole picture dissolves instead
     const all = () => swaps.forEach(f => f());
     return cut ? { swap: all, glide } : { now: all, glide };
   };

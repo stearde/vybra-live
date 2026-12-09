@@ -30,7 +30,7 @@
     #tourCard button { height: 40px; border-radius: 999px; padding: 0 16px; font-size: 14px; }
     #tourBack { background: none; box-shadow: none; color: var(--c-sec, #bbb); }
     #tourNext { padding: 0 22px; font-weight: 600; color: #2b2d30; text-shadow: 0 1px 0 #ffffffb3; border: 2px solid transparent;
-      background: linear-gradient(180deg, #f7f8f9 0%, #e3e5e8 38%, #c5c8cc 70%, #b3b7bc 100%) padding-box, linear-gradient(180deg, #fff 0%, #9a9ea4 46%, #6f7379 54%, #e6e8ea 100%) border-box;
+      background: linear-gradient(180deg, #ffffff 0%, #eceef0 55%, #d6d9dd 100%) padding-box, linear-gradient(180deg, #fff 0%, #c9ccd0 100%) border-box;
       box-shadow: inset 0 1px 1px #fff, inset 0 -3px 6px #00000026, 0 10px 20px -10px #000; }
     #tourSkip { position: absolute; top: 16px; right: 16px; height: 28px !important; padding: 0 10px !important; font-size: 12px !important; background: none; box-shadow: none; color: var(--c-muted, #888); }
 
@@ -87,7 +87,7 @@
     { at: ['#live > span:nth-child(2)'], ...T('Follow the beat', 'Turn on <b>Ableton Link</b> in rekordbox, Serato, Traktor or djay: the changes land on the beat. Without it Vybra Stage finds the tempo in the music by itself, and lights up what it hears: kick, snare, hats, bass.'),
       demo: '<div class="td-beats"><i></i><i></i><i></i><i></i></div>' },
     { at: ['#vsCat'], ...T('Pick a visual', '<b>Chladni</b>, <b>Particles</b>, <b>Nebula</b>, <b>3D</b>, <b>Mosaic</b> or <b>Video</b>. Click one or press <kbd>⌘1</kbd>–<kbd>⌘6</kbd>: it morphs in.') },
-    { at: ['#lvPads', '#lvPresetRow .lbl'], body: 'tour-pads', ...T('Change the look', 'Every visual has eight presets: tap one or press <kbd>1</kbd>–<kbd>8</kbd>. With Link it changes on the next beat. To keep a look you made, press <b>Save</b>, then a preset.') },
+    { at: ['#lvPads', '#lvPresetRow .lbl'], body: 'tour-pads', ...T('Change the look', 'Every visual has its presets: tap one or press <kbd>1</kbd>–<kbd>8</kbd>. With a beat it changes on the next one. <b>+</b> keeps the look on screen as a new preset; right-click a preset to rename it, move it or give it a key of its own.') },
     { at: ['#lvAuto'], ...T('Let it run', '<b>Auto</b> moves to the next preset every 16 bars, right on the downbeat, while you mix. The button counts the bars left.'),
       demo: '<div class="td-bars">' + '<i></i>'.repeat(16) + '</div><em>' + t('16 BARS → NEXT PRESET') + '</em>' },
     { at: ['.vs-body:not([hidden])'], ...T('Make it yours', 'A few controls for the visual right here, the rest under <b>More settings</b>. <b>Add…</b> loads your own clips, pictures and 3D models (GLB, glTF, OBJ, FBX); a preset remembers which one.'),
@@ -173,7 +173,7 @@
     #lvSet p { margin: 0 0 18px; font-size: 14px; color: var(--c-sec, #bbb); }
     #lvSet .langs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     #lvSet .langs button { height: 52px; border-radius: 13px; font-size: 15px; letter-spacing: 0; }
-    #lvSet .langs button.on { background: var(--chrome); color: #000; }
+    #lvSet .langs button.on { background: var(--lit); color: #000; }
     #lvSet .acts { display: flex; gap: 8px; margin-top: 22px; }
     #lvSet .acts button { flex: 1; height: 40px; border-radius: 999px; font-size: 14px; letter-spacing: 0; }
     #lvSet.first .acts { display: none; }` }));
